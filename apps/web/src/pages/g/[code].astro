@@ -51,7 +51,20 @@ export function getStaticPaths() {
     const bars = (rows: Array<{ day: string; count: number }>) => {
       if (!rows.length) return `<p class="note">Просмотров за две недели пока нет.</p>`;
       const top = Math.max(...rows.map((row) => row.count), 1);
-      return `<div class="activity-chart"><div class="bars" role="img" aria-label="Просмотры по дням">${rows.map((row) => `<div class="bar" title="${esc(row.day)}: ${row.count}"><span class="bar-value">${row.count}</span><div class="bar-track"><div class="bar-fill" style="height:${Math.max(3, Math.round((row.count / top) * 100))}%"></div></div><span class="bar-day">${esc(row.day.slice(5).split("-").reverse().join("."))}</span></div>`).join("")}</div></div>`;
+      const pts = rows.map((row, i) => {
+        const x = rows.length === 1 ? 50 : (i / (rows.length - 1)) * 100;
+        const y = 100 - Math.max(4, Math.round((row.count / top) * 92));
+        return `${x},${y}`;
+      });
+      const area = `0,100 ${pts.join(" ")} 100,100`;
+      return `<div class="activity-chart area-chart">
+        <svg class="area-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffc107" stop-opacity="0.45"/><stop offset="100%" stop-color="#ffc107" stop-opacity="0"/></linearGradient></defs>
+          <polygon points="${area}" fill="url(#areaFill)"/>
+          <polyline points="${pts.join(" ")}" fill="none" stroke="#ffc107" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <div class="bars" role="img" aria-label="Просмотры по дням">${rows.map((row) => `<div class="bar" title="${esc(row.day)}: ${row.count}"><span class="bar-value">${row.count}</span><div class="bar-track"><div class="bar-fill" style="height:${Math.max(3, Math.round((row.count / top) * 100))}%"></div></div><span class="bar-day">${esc(row.day.slice(5).split("-").reverse().join("."))}</span></div>`).join("")}</div>
+      </div>`;
     };
     // Облако тегов: размер пилюли растёт с частотой запроса.
     const cloud = (hits: Array<{ engine: string; query: string; count: number }>, tags: string[]) => {
@@ -145,7 +158,7 @@ export function getStaticPaths() {
           </div>
           <div class="desk-split">
             <label>Сложность<select id="quest-difficulty"><option value="easy">Легкая</option><option value="mid" selected>Средняя</option><option value="hard">Сложная</option></select></label>
-            <label>Повтор<select id="quest-repeat"><option value="once">Один раз</option><option value="weekly">Еженедельно</option><option value="monthly">Ежемесячно</option></select></label>
+            <label>Повтор<select id="quest-repeat"><option value="once">Раз в 24 часа</option><option value="weekly">Еженедельно</option><option value="monthly">Ежемесячно</option></select></label>
           </div>
           <label>Описание для игроков<textarea id="quest-body" maxlength="500" required></textarea></label>
           <div class="desk-split">
@@ -173,7 +186,7 @@ export function getStaticPaths() {
       </section>
       <section class="desk" data-desk="shop" hidden>
         <h2>Магазин</h2>
-        <p class="note">Очки берутся из квестов и из сида: игрок на сервере, пока онлайн ниже порога. Минута даёт очки, день ограничен, чтобы простой сид не обгонял оплату. Кнопка «Обновить статистику» даёт 10 очков раз в московские сутки и в казну их не копирует. Очки за квест ещё раз пишутся в казну сквада. Клановый слот не продаётся игроку: его цену и срок берёт казна на странице сквада. Скрытый клановый товар отключает покупку слота. VIP за 300 ₽ и клановый за 200 ₽ в тикете Discord остаются быстрее. Роль Спонсор выдаёт бот, если у игрока привязан Discord.</p>
+        <p class="note">Очки берутся из квестов и из сида: игрок на сервере, пока онлайн ниже порога. Минута даёт очки, день ограничен, чтобы простой сид не обгонял оплату. Кнопка «Обновить статистику» даёт 10 очков раз в московские сутки и в казну их не копирует. Очки за квест ещё раз пишутся в казну сквада. Клановый слот не продаётся игроку: его цену и срок берёт казна на странице сквада. Скрытый клановый товар отключает покупку слота. VIP за 500 ₽ и клановый слот за 300 ₽ в тикете Discord остаются быстрее. Роль Спонсор выдаёт бот, если у игрока привязан Discord.</p>
         <form id="shop-settings" class="guide-form">
           <div class="desk-split">
             <label>Очков за минуту сида<input id="seed-coins" type="number" min="0" max="100" required></label>
@@ -462,7 +475,7 @@ export function getStaticPaths() {
       if (!board || !list || !questTemplatesBox) return;
       questTemplates = board.templates ?? [];
       const diff: Record<string, string> = { easy: "Легкая", mid: "Средняя", hard: "Сложная" };
-      const repeat: Record<string, string> = { once: "Один раз", weekly: "Еженедельно", monthly: "Ежемесячно" };
+      const repeat: Record<string, string> = { once: "Раз в 24 ч", weekly: "Еженедельно", monthly: "Ежемесячно" };
       questTemplatesBox.innerHTML = questTemplates.map((item, index) => `<article class="panel"><p class="eyebrow">${diff[item.difficulty] || "Средняя"}</p><h3>${esc(item.title)}</h3><p>${esc(item.body)}</p><p class="note">${item.kills} убийств · ${item.xp} опыта · ${item.coins} очков</p><button class="btn small" data-template="${index}" type="button">Использовать как черновик</button></article>`).join("");
       list.innerHTML = board.quests.map((item: QuestDraft) => `<article class="quest-line"><div><b>${esc(item.title)}</b><p>${esc(item.body)}</p></div><p><span class="pill">${item.status === "live" ? "Идёт" : "Черновик"}</span> <span class="pill">${diff[item.difficulty] || ""}</span> <span class="pill">${repeat[item.repeat] || ""}</span></p><p class="note">${item.kills} убийств${item.headshot ? " · в голову" : ""}${item.minMeters ? ` · от ${item.minMeters} м` : ""}${item.maxMeters ? ` · до ${item.maxMeters} м` : ""}${item.weapon ? ` · ${esc(item.weapon)}` : ""}</p><p>Начато ${item.started || 0}<br>Завершено ${item.finished || 0}</p><p>${item.xp} опыта<br>${item.coins} очков</p><p><button class="btn ghost small" data-quest-edit="${item.id}" type="button">Изменить</button> <button class="btn ghost small" data-quest-delete="${item.id}" type="button">Удалить</button></p></article>`).join("") || "<p>Квестов пока нет. Шаблон можно запустить как есть.</p>";
       list.querySelectorAll<HTMLButtonElement>("[data-quest-edit]").forEach((button) => {
