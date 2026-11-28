@@ -64,23 +64,39 @@ export async function wardogsHours(steamId: string): Promise<number | null> {
 }
 
 export async function steamProfile(steamId: string) {
-  if (!config.steamKey) return { persona: null, avatar: null, country: null };
-  try {
-    const url = new URL("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/");
-    url.searchParams.set("key", config.steamKey);
-    url.searchParams.set("steamids", steamId);
-    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!response.ok) return { persona: null, avatar: null, country: null };
-    const payload = (await response.json()) as { response?: { players?: Array<Record<string, string>> } };
-    const player = payload.response?.players?.[0];
-    return {
-      persona: player?.personaname ?? null,
-      avatar: player?.avatarfull ?? null,
-      country: player?.loccountrycode ?? null,
-    };
-  } catch {
-    return { persona: null, avatar: null, country: null };
+  const map = await steamProfiles([steamId]);
+  return map.get(steamId) ?? { persona: null, avatar: null, country: null };
+}
+
+/** До 100 id за запрос. */
+export async function steamProfiles(steamIds: string[]) {
+  const out = new Map<string, { persona: string | null; avatar: string | null; country: string | null }>();
+  const ids = [...new Set(steamIds.map((id) => String(id || "").trim()).filter((id) => /^\d{17}$/.test(id)))];
+  for (const id of ids) out.set(id, { persona: null, avatar: null, country: null });
+  if (!config.steamKey || !ids.length) return out;
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    try {
+      const url = new URL("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/");
+      url.searchParams.set("key", config.steamKey);
+      url.searchParams.set("steamids", chunk.join(","));
+      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) continue;
+      const payload = (await response.json()) as { response?: { players?: Array<Record<string, string>> } };
+      for (const player of payload.response?.players ?? []) {
+        const steamId = String(player.steamid || "");
+        if (!steamId) continue;
+        out.set(steamId, {
+          persona: player.personaname ?? null,
+          avatar: player.avatarfull ?? null,
+          country: player.loccountrycode ?? null,
+        });
+      }
+    } catch {
+      // Часть чанка могла не прийти — остальные id останутся без ника.
+    }
   }
+  return out;
 }
 
 export function cisByCountry(country: string | null) {

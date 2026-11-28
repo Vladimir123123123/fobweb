@@ -1477,6 +1477,7 @@ app.get("/api/bot/elo", async (request, reply) => {
   const query = request.query as Record<string, unknown>;
   const discordId = text(query.discordId, 32);
   const { eloLevel } = await import("./elo.js");
+  const { steamProfiles } = await import("./steam.js");
   const top = await sql<Array<{
     steam_id: string;
     rating: number;
@@ -1486,13 +1487,44 @@ app.get("/api/bot/elo", async (request, reply) => {
     persona: string | null;
     discord_id: string | null;
   }>>`
-    SELECT e.steam_id, e.rating, e.games, e.wins, e.losses, u.persona, u.discord_id
+    SELECT e.steam_id, e.rating, e.games, e.wins, e.losses,
+           COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona,
+           u.discord_id
     FROM player_elo e
     LEFT JOIN users u ON u.steam_id = e.steam_id
+    LEFT JOIN server_combat c ON c.steam_id = e.steam_id
     WHERE COALESCE(u.hide_leaderboard, 0) = 0
     ORDER BY e.rating DESC, e.games DESC, e.steam_id ASC
     LIMIT 100
   `;
+  const needSteam = top
+    .map((row) => String(row.steam_id))
+    .filter((id, index) => {
+      const name = String(top[index]?.persona || "").trim();
+      return !name || name === id;
+    });
+  const steamNames = needSteam.length ? await steamProfiles(needSteam) : new Map();
+  for (const row of top) {
+    const id = String(row.steam_id);
+    const have = String(row.persona || "").trim();
+    if (have && have !== id) continue;
+    const fromSteam = steamNames.get(id)?.persona;
+    if (fromSteam) row.persona = fromSteam;
+  }
+  // Кэшируем ники в users, чтобы следующий раз не ходить в Steam.
+  const cacheJobs = [...steamNames.entries()]
+    .filter(([, profile]) => Boolean(profile.persona))
+    .map(([id, profile]) =>
+      sql`
+        INSERT INTO users (steam_id, persona, avatar, country, cis_opt_in, hide_leaderboard, last_login_at)
+        VALUES (${id}, ${profile.persona}, ${profile.avatar}, ${profile.country}, 1, 0, CURRENT_TIMESTAMP(3))
+        ON DUPLICATE KEY UPDATE
+          persona = IF(persona IS NULL OR persona = '' OR persona = steam_id, VALUES(persona), persona),
+          avatar = COALESCE(avatar, VALUES(avatar)),
+          country = COALESCE(country, VALUES(country))
+      `.catch(() => null),
+    );
+  if (cacheJobs.length) await Promise.all(cacheJobs);
   const players = top.map((row, index) => ({
     rank: index + 1,
     steamId: String(row.steam_id),
@@ -1524,26 +1556,34 @@ app.get("/api/bot/elo", async (request, reply) => {
       losses: number;
       persona: string | null;
     }>>`
-      SELECT e.steam_id, e.rating, e.games, e.wins, e.losses, u.persona
+      SELECT e.steam_id, e.rating, e.games, e.wins, e.losses,
+             COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona
       FROM player_elo e
       JOIN users u ON u.steam_id = e.steam_id
+      LEFT JOIN server_combat c ON c.steam_id = e.steam_id
       WHERE u.discord_id = ${discordId}
       LIMIT 1
     `;
     const row = rows[0];
     if (row) {
       const rating = Number(row.rating) || 0;
+      let persona = String(row.persona || "").trim();
+      const steamId = String(row.steam_id);
+      if (!persona || persona === steamId) {
+        const got = await steamProfiles([steamId]);
+        persona = got.get(steamId)?.persona || steamId;
+      }
       const ahead = await sql<Array<{ n: number }>>`
         SELECT COUNT(*) AS n FROM player_elo
         WHERE rating > ${rating}
            OR (rating = ${rating} AND (games > ${Number(row.games) || 0}
-             OR (games = ${Number(row.games) || 0} AND steam_id < ${String(row.steam_id)})))
+             OR (games = ${Number(row.games) || 0} AND steam_id < ${steamId})))
       `;
       const rank = Number(ahead[0]?.n || 0) + 1;
       me = {
         rank,
-        steamId: String(row.steam_id),
-        persona: String(row.persona || row.steam_id),
+        steamId,
+        persona: persona || steamId,
         rating,
         level: eloLevel(rating),
         games: Number(row.games) || 0,
