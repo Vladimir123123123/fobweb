@@ -37,6 +37,8 @@ export const config = {
   rconPort: (process.env.GAME_SERVER_RCON_PORT ?? "").trim() || "31489",
   rconPassword: (process.env.GAME_SERVER_RCON_PASSWORD ?? "").trim(),
   browserServerId: (process.env.GAME_BROWSER_SERVER_ID ?? "").trim() || "8bc9a68b-e41c-4801-988f-a594e48762b6",
+  /** Network key WARPANEL (wpk_…) — матчи со всех переименований сервера (?server=all). */
+  warpanelKey: (process.env.WARPANEL_API_KEY ?? "").trim(),
 };
 
 export const CIS = new Set(["RU", "BY", "KZ", "AM", "AZ", "GE", "MD", "KG", "TJ", "TM", "UZ"]);

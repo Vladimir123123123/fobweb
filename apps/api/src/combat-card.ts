@@ -77,6 +77,38 @@ function person(name: unknown, count: unknown) {
   return label && times > 0 ? { name: label, count: times } : null;
 }
 
+const THEATER = /^(russia|europe|northamerica|kavkazi|america)$/i;
+
+function dedupeHistory(rows: Array<Record<string, unknown>>) {
+  const kept: Array<Record<string, unknown>> = [];
+  for (const row of rows) {
+    const at = row.ended_at ? new Date(String(row.ended_at)).getTime() : NaN;
+    const key = String(row.match_key || "");
+    const fromPanel = key.startsWith("wp:");
+    const twin = Number.isFinite(at)
+      ? kept.find((item) => {
+          const other = item.ended_at ? new Date(String(item.ended_at)).getTime() : NaN;
+          return Number.isFinite(other) && Math.abs(other - at) <= 20 * 60_000;
+        })
+      : undefined;
+    if (!twin) {
+      kept.push(row);
+      continue;
+    }
+    const twinKey = String(twin.match_key || "");
+    const twinPanel = twinKey.startsWith("wp:");
+    const twinTheater = THEATER.test(String(twin.map_name || ""));
+    const rowTheater = THEATER.test(String(row.map_name || ""));
+    if (fromPanel && !twinPanel) {
+      Object.assign(twin, row);
+      continue;
+    }
+    if (!fromPanel && twinPanel) continue;
+    if (!rowTheater && twinTheater) Object.assign(twin, row);
+  }
+  return kept.slice(0, 80);
+}
+
 const seasonClause = `AND (season = '' OR season = ?)`;
 // Старые записи часто без minutes — не режем их нулём. Новые: от 15 минут в матче.
 const playClause = `AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})`;
@@ -162,8 +194,8 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     SELECT COUNT(*) AS n FROM server_kills WHERE victim_steam = ${steamId}
   `;
   // История сезона: ≥15 мин, любое поле ≥2. Винрейт/форма — field 80–120.
-  const historyRows = await sql.unsafe<Array<Record<string, unknown>>>(
-    `SELECT ended_at, server_name, map_name, minutes, faction, result, place, field_size,
+  const historyRowsRaw = await sql.unsafe<Array<Record<string, unknown>>>(
+    `SELECT match_key, ended_at, server_name, map_name, minutes, faction, result, place, field_size,
             kills, deaths, headshots, teamkills, weapon
      FROM played_matches
      WHERE steam_id = ?
@@ -173,9 +205,11 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
        ${historyFieldClause}
        AND (map_name <> '' OR result <> '')
      ORDER BY ended_at IS NULL, ended_at DESC, id DESC
-     LIMIT 80`,
+     LIMIT 160`,
     [steamId, season],
   );
+  // Фиды с театром (Russia) и WARPANEL с картой (Sabatulo) — один матч; оставляем panel.
+  const historyRows = dedupeHistory(historyRowsRaw);
   const lastRows = await sql.unsafe<Array<{ result: string }>>(
     `SELECT result FROM played_matches
      WHERE steam_id = ?
