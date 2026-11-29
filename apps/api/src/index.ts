@@ -1007,17 +1007,19 @@ app.get("/api/me", async (request) => {
   if (!steamId) return { user: null };
   const rows = await sql<Array<Record<string, unknown>>>`
     SELECT u.steam_id, u.persona, u.avatar, u.country, u.cis_opt_in, u.hide_leaderboard,
-           u.discord_name, u.motto, u.accent, s.status AS sync_status, s.expires_at
+           u.discord_id, u.discord_name, u.motto, u.accent, s.status AS sync_status, s.expires_at
     FROM users u
     LEFT JOIN sync_sessions s ON s.steam_id = u.steam_id
     WHERE u.steam_id = ${steamId}
   `;
   const admin = await isAdmin(steamId);
+  const linkedDiscord = Boolean(rows[0]?.discord_id);
   return {
     user: rows[0] ?? null,
     admin,
     adminPath: admin ? `/g/${config.adminPath}` : "",
     discordLink: Boolean(config.discordId && config.discordSecret),
+    discordLinked: linkedDiscord,
     careerConnect: Boolean(config.trackerKey && config.trackerClientId),
   };
 });
@@ -1536,7 +1538,7 @@ app.get("/api/bot/elo", async (request, reply) => {
     losses: Number(row.losses) || 0,
     discordId: row.discord_id ? String(row.discord_id) : "",
   }));
-  let me: null | {
+  type EloMe = {
     rank: number;
     steamId: string;
     persona: string;
@@ -1546,8 +1548,9 @@ app.get("/api/bot/elo", async (request, reply) => {
     wins: number;
     losses: number;
     inTop: boolean;
-  } = null;
-  if (/^\d{5,32}$/.test(discordId)) {
+  };
+  async function eloMeOf(steamId: string): Promise<EloMe | null> {
+    if (!/^\d{17}$/.test(steamId)) return null;
     const rows = await sql<Array<{
       steam_id: string;
       rating: number;
@@ -1559,40 +1562,47 @@ app.get("/api/bot/elo", async (request, reply) => {
       SELECT e.steam_id, e.rating, e.games, e.wins, e.losses,
              COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona
       FROM player_elo e
-      JOIN users u ON u.steam_id = e.steam_id
+      LEFT JOIN users u ON u.steam_id = e.steam_id
       LEFT JOIN server_combat c ON c.steam_id = e.steam_id
-      WHERE u.discord_id = ${discordId}
+      WHERE e.steam_id = ${steamId}
       LIMIT 1
     `;
     const row = rows[0];
-    if (row) {
-      const rating = Number(row.rating) || 0;
-      let persona = String(row.persona || "").trim();
-      const steamId = String(row.steam_id);
-      if (!persona || persona === steamId) {
-        const got = await steamProfiles([steamId]);
-        persona = got.get(steamId)?.persona || steamId;
-      }
-      const ahead = await sql<Array<{ n: number }>>`
-        SELECT COUNT(*) AS n FROM player_elo
-        WHERE rating > ${rating}
-           OR (rating = ${rating} AND (games > ${Number(row.games) || 0}
-             OR (games = ${Number(row.games) || 0} AND steam_id < ${steamId})))
-      `;
-      const rank = Number(ahead[0]?.n || 0) + 1;
-      me = {
-        rank,
-        steamId,
-        persona: persona || steamId,
-        rating,
-        level: eloLevel(rating),
-        games: Number(row.games) || 0,
-        wins: Number(row.wins) || 0,
-        losses: Number(row.losses) || 0,
-        inTop: rank <= 100,
-      };
+    if (!row) return null;
+    const rating = Number(row.rating) || 0;
+    let persona = String(row.persona || "").trim();
+    if (!persona || persona === steamId) {
+      const got = await steamProfiles([steamId]);
+      persona = got.get(steamId)?.persona || steamId;
     }
+    const ahead = await sql<Array<{ n: number }>>`
+      SELECT COUNT(*) AS n FROM player_elo
+      WHERE rating > ${rating}
+         OR (rating = ${rating} AND (games > ${Number(row.games) || 0}
+           OR (games = ${Number(row.games) || 0} AND steam_id < ${steamId})))
+    `;
+    const rank = Number(ahead[0]?.n || 0) + 1;
+    return {
+      rank,
+      steamId,
+      persona: persona || steamId,
+      rating,
+      level: eloLevel(rating),
+      games: Number(row.games) || 0,
+      wins: Number(row.wins) || 0,
+      losses: Number(row.losses) || 0,
+      inTop: rank <= 100,
+    };
   }
+  let me: EloMe | null = null;
+  const steamIdQ = text(query.steamId, 20);
+  if (/^\d{5,32}$/.test(discordId)) {
+    const linked = await sql<Array<{ steam_id: string }>>`
+      SELECT steam_id FROM users WHERE discord_id = ${discordId} LIMIT 1
+    `;
+    if (linked[0]?.steam_id) me = await eloMeOf(String(linked[0].steam_id));
+  }
+  if (!me && /^\d{17}$/.test(steamIdQ)) me = await eloMeOf(steamIdQ);
   return { season: config.season, players, me, total: players.length };
 });
 

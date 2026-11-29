@@ -464,8 +464,12 @@ for (const gun of [...catalog.weapons, ...catalog.sidearms]) {
             <a class="btn small" href="/auth/wardogs/start?next=/p&steamId=${esc(id)}">Снять из игры</a>
             <button class="btn ghost small" id="resync" type="button">Из открытой базы</button>
             <label class="check"><input id="show-top" type="checkbox" ${user.cis_opt_in && !user.hide_leaderboard ? "checked" : ""}/> Показывать в топе</label>
-            ${me.discordLink ? `<a class="btn ghost small" href="/auth/discord">Привязать Discord</a>` : ""}
-            <p class="note">Закрой WARDOGS, нажми «Снять из игры», подтверди Steam — мы только запишем цифры. Вход на сайт в шапке отдельно.</p>
+            ${me.discordLink ? (
+              me.discordLinked || me.user?.discord_name
+                ? `<a class="btn ghost small" href="/auth/discord">Discord: ${esc(String(me.user?.discord_name || "привязан"))} · сменить</a>`
+                : `<a class="btn ghost small" href="/auth/discord">Привязать Discord</a>`
+            ) : ""}
+            <p class="note">Закрой WARDOGS, нажми «Снять из игры», подтверди Steam — мы только запишем цифры. Вход на сайт в шапке отдельно. Для «Мой ELO» в Discord достаточно верификации Steam там — отдельно жать Discord на сайте не обязательно.</p>
           </div>` : ""}
         </article>
       `;
