@@ -197,7 +197,8 @@ export async function recomputeAllElo() {
 
 export async function ensureEloBootstrap() {
   await ensureTables();
-  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v2', '1')`;
+  // v3: прошлый bootstrap отметился, а в elo_applied остались 1–2 матча — у большинства «—».
+  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v3', '1')`;
   if (!mark.length) return 0;
   return recomputeAllElo();
 }
