@@ -292,7 +292,12 @@ export async function ingestCombat(): Promise<number> {
   lastRoster = players;
   rememberRoster(players);
   void trackRoster(players).catch(() => undefined);
-  void liveServer().then((live) => { if (live) noteScores(live.factions); }).catch(() => undefined);
+  void liveServer().then(async (live) => {
+    if (!live) return;
+    noteScores(live.factions);
+    const { noteLiveMatch } = await import("./match-history.js");
+    await noteLiveMatch({ map: live.map, name: live.name });
+  }).catch(() => undefined);
   noteKills(players);
   void refreshHours(players.map((player) => player.steamId));
   const gained = new Map<string, number>();

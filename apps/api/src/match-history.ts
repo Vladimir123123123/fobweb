@@ -196,6 +196,32 @@ let currentMatch = "";
 const finished: string[] = [];
 const tracked = new Map<string, string>();
 
+const THEATER_MAP = /^(russia|europe|northamerica|kavkazi|america|—|-)$/i;
+
+/** Карта/имя с RCON /v1/status — у фида часто только театр (Russia), у RCON Zestafona. */
+export async function noteLiveMatch(live: { map?: string; name?: string } | null) {
+  if (!currentMatch || !live) return;
+  const map = text(live.map, 80);
+  const server = text(live.name, 80);
+  if (!map && !server) return;
+  if (map && THEATER_MAP.test(map)) {
+    if (server) {
+      await sql`
+        UPDATE match_clock
+        SET server_name = IF(${server} = '', server_name, ${server})
+        WHERE match_id = ${currentMatch}
+      `;
+    }
+    return;
+  }
+  await sql`
+    UPDATE match_clock
+    SET map_name = IF(${map} = '', map_name, ${map}),
+        server_name = IF(${server} = '', server_name, ${server})
+    WHERE match_id = ${currentMatch}
+  `;
+}
+
 /** Каждый опрос ростера записывает, кто в каком матче и за какую сторону играет. */
 export async function trackRoster(players: Array<{ steamId: string; name?: string; faction?: string }>) {
   if (!currentMatch) return;
@@ -256,7 +282,13 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
   const started = when(clock[0]?.started_at);
   const minutes = started && endedAt ? Math.max(1, Math.round((endedAt.getTime() - started.getTime()) / 60000)) : null;
   const server = text(serverName, 80) || clock[0]?.server_name || "";
-  const map = mapName || clock[0]?.map_name || "";
+  // RCON пишет реальную карту в clock; фид часто отдаёт театр — не затираем.
+  const clockMap = text(clock[0]?.map_name, 80);
+  const map = (!THEATER_MAP.test(clockMap) && clockMap)
+    || (!THEATER_MAP.test(mapName) && mapName)
+    || clockMap
+    || mapName
+    || "";
   const present = await sql<Array<{ steam_id: string; name: string; faction: string; left_at: unknown; first_seen: unknown }>>`
     SELECT steam_id, name, faction, left_at, first_seen FROM match_presence WHERE match_id = ${matchId}
   `;
