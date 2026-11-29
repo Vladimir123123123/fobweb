@@ -84,7 +84,7 @@ function dedupeHistory(rows: Array<Record<string, unknown>>) {
   for (const row of rows) {
     const at = row.ended_at ? new Date(String(row.ended_at)).getTime() : NaN;
     const key = String(row.match_key || "");
-    const fromRemote = key.startsWith("wds:") || key.startsWith("wp:");
+    const fromRemote = key.startsWith("nw:") || key.startsWith("wds:") || key.startsWith("wp:");
     const twin = Number.isFinite(at)
       ? kept.find((item) => {
           const other = item.ended_at ? new Date(String(item.ended_at)).getTime() : NaN;
@@ -96,7 +96,7 @@ function dedupeHistory(rows: Array<Record<string, unknown>>) {
       continue;
     }
     const twinKey = String(twin.match_key || "");
-    const twinRemote = twinKey.startsWith("wds:") || twinKey.startsWith("wp:");
+    const twinRemote = twinKey.startsWith("nw:") || twinKey.startsWith("wds:") || twinKey.startsWith("wp:");
     const twinTheater = THEATER.test(String(twin.map_name || ""));
     const rowTheater = THEATER.test(String(row.map_name || ""));
     if (fromRemote && !twinRemote) {
@@ -208,8 +208,8 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
      LIMIT 160`,
     [steamId, season],
   );
-  const { wdstatsMatches } = await import("./wdstats.js");
-  const remote = await wdstatsMatches(steamId).catch(() => []);
+  const { nightwatchMatches } = await import("./nightwatch.js");
+  const remote = await nightwatchMatches(steamId).catch(() => []);
   const remoteRows = remote.map((item) => ({
     match_key: item.matchKey,
     ended_at: item.endedAt,
@@ -226,7 +226,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     teamkills: item.teamkills,
     weapon: item.weapon,
   }));
-  // Фиды с театром (Russia) и WD Stats с картой (Sabatulo) — один матч; оставляем remote.
+  // Фиды с театром (Russia) и Nightwatch с картой (Sabatulo) — один матч; оставляем Nightwatch.
   const historyRows = dedupeHistory([...remoteRows, ...historyRowsRaw]);
   const lastRows = await sql.unsafe<Array<{ result: string }>>(
     `SELECT result FROM played_matches
