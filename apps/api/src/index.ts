@@ -2701,6 +2701,14 @@ console.log(`FOB API слушает ${config.port}. Модули: игроки, 
 const pullCombat = () => ingestCombat().then(() => report("бой")).catch((error) => report("бой", error));
 pullCombat();
 setInterval(pullCombat, 20_000).unref();
+// Полный пересчёт У/С из киллфида — иначе в топе остаются старые цифры RCON, а в профиле уже фид.
+const syncCombatBoard = () =>
+  import("./server-combat.js")
+    .then(({ reconcileCombat }) => reconcileCombat())
+    .then(() => report("бой·фид"))
+    .catch((error) => report("бой·фид", error));
+syncCombatBoard();
+setInterval(syncCombatBoard, 5 * 60_000).unref();
 const pullMatches = () => reconcileOpenMatches().then((n) => report(n ? `матчи +${n}` : "матчи")).catch((error) => report("матчи", error));
 pullMatches();
 setInterval(pullMatches, 3 * 60_000).unref();
