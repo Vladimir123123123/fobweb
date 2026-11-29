@@ -1271,6 +1271,43 @@ app.post("/api/bot/link", async (request, reply) => {
   return { ok: true, pulled, ...payload };
 });
 
+/** Принятие заявки в Discord → член сквада FOB на сайте (сразу status=member). */
+app.post("/api/bot/clan/join", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = asObject(request.body);
+  const steamId = text(body?.steamId, 20);
+  const discordId = text(body?.discordId, 32);
+  const discordName = text(body?.discordName, 80);
+  if (!/^\d{17}$/.test(steamId)) {
+    return reply.code(400).send({ error: "bad_request" });
+  }
+  if (discordId && /^\d{5,32}$/.test(discordId)) {
+    await upsertBotUser(steamId, discordId, discordName);
+  } else {
+    const known = await sql`SELECT steam_id FROM users WHERE steam_id = ${steamId}`;
+    if (!known.length) {
+      await upsertBotUser(steamId, "", "");
+    }
+  }
+  const squads = await sql<{ id: number }[]>`
+    SELECT id FROM squads
+    WHERE status = 'approved' AND UPPER(tag) = 'FOB'
+    ORDER BY id ASC
+    LIMIT 1
+  `;
+  if (!squads.length) return reply.code(404).send({ error: "no_fob_squad" });
+  const squadId = Number(squads[0].id);
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM squad_members WHERE steam_id = ${steamId}`;
+    await tx`
+      INSERT INTO squad_members (squad_id, steam_id, role, status)
+      VALUES (${squadId}, ${steamId}, 'member', 'member')
+    `;
+  });
+  await sql`INSERT INTO events (name, steam_id) VALUES ('bot_clan_join', ${steamId})`;
+  return { ok: true, squadId, tag: "FOB" };
+});
+
 app.get("/api/bot/player/:steamId", async (request, reply) => {
   if (!botAuthorized(request)) return notFound(reply);
   const steamId = (request.params as { steamId: string }).steamId;
