@@ -84,7 +84,7 @@ function dedupeHistory(rows: Array<Record<string, unknown>>) {
   for (const row of rows) {
     const at = row.ended_at ? new Date(String(row.ended_at)).getTime() : NaN;
     const key = String(row.match_key || "");
-    const fromPanel = key.startsWith("wp:");
+    const fromRemote = key.startsWith("wds:") || key.startsWith("wp:");
     const twin = Number.isFinite(at)
       ? kept.find((item) => {
           const other = item.ended_at ? new Date(String(item.ended_at)).getTime() : NaN;
@@ -96,14 +96,14 @@ function dedupeHistory(rows: Array<Record<string, unknown>>) {
       continue;
     }
     const twinKey = String(twin.match_key || "");
-    const twinPanel = twinKey.startsWith("wp:");
+    const twinRemote = twinKey.startsWith("wds:") || twinKey.startsWith("wp:");
     const twinTheater = THEATER.test(String(twin.map_name || ""));
     const rowTheater = THEATER.test(String(row.map_name || ""));
-    if (fromPanel && !twinPanel) {
+    if (fromRemote && !twinRemote) {
       Object.assign(twin, row);
       continue;
     }
-    if (!fromPanel && twinPanel) continue;
+    if (!fromRemote && twinRemote) continue;
     if (!rowTheater && twinTheater) Object.assign(twin, row);
   }
   return kept.slice(0, 80);
@@ -208,8 +208,26 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
      LIMIT 160`,
     [steamId, season],
   );
-  // Фиды с театром (Russia) и WARPANEL с картой (Sabatulo) — один матч; оставляем panel.
-  const historyRows = dedupeHistory(historyRowsRaw);
+  const { wdstatsMatches } = await import("./wdstats.js");
+  const remote = await wdstatsMatches(steamId).catch(() => []);
+  const remoteRows = remote.map((item) => ({
+    match_key: item.matchKey,
+    ended_at: item.endedAt,
+    server_name: item.server,
+    map_name: item.map,
+    minutes: item.minutes,
+    faction: item.faction,
+    result: item.result,
+    place: item.place,
+    field_size: item.field,
+    kills: item.kills,
+    deaths: item.deaths,
+    headshots: item.headshots,
+    teamkills: item.teamkills,
+    weapon: item.weapon,
+  }));
+  // Фиды с театром (Russia) и WD Stats с картой (Sabatulo) — один матч; оставляем remote.
+  const historyRows = dedupeHistory([...remoteRows, ...historyRowsRaw]);
   const lastRows = await sql.unsafe<Array<{ result: string }>>(
     `SELECT result FROM played_matches
      WHERE steam_id = ?

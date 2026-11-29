@@ -2708,13 +2708,6 @@ setInterval(syncCombatBoard, 5 * 60_000).unref();
 const pullMatches = () => reconcileOpenMatches().then((n) => report(n ? `матчи +${n}` : "матчи")).catch((error) => report("матчи", error));
 pullMatches();
 setInterval(pullMatches, 3 * 60_000).unref();
-const pullWarpanel = () =>
-  import("./warpanel.js")
-    .then(({ syncWarpanelMatches }) => syncWarpanelMatches())
-    .then((n) => report(n ? `warpanel +${n}` : "warpanel"))
-    .catch((error) => report("warpanel", error));
-pullWarpanel();
-setInterval(pullWarpanel, 10 * 60_000).unref();
 const pullBans = () => syncBans().then(() => report("баны")).catch((error) => report("баны", error));
 pullBans();
 setInterval(pullBans, 60_000).unref();
