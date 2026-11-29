@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { sql } from "./db.js";
-import { MIN_FIELD_WINRATE, MIN_PLAY_MINUTES } from "./match-rules.js";
+import { MIN_FIELD_HISTORY, MIN_FIELD_WINRATE, MIN_PLAY_MINUTES } from "./match-rules.js";
 import { cleanSide } from "./sides.js";
 
 export type CombatCard = {
@@ -81,8 +81,15 @@ const seasonClause = `AND (season = '' OR season = ?)`;
 // Старые записи часто без minutes — не режем их нулём. Новые: от 15 минут в матче.
 const playClause = `AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})`;
 const decidedClause = `AND result IN ('win', 'loss')`;
-// История / винрейт: размер поля смотрим по матчу целиком (MAX), иначе одна «кривая» строка с field=12 выкидывает игру.
-const fieldOkClause = `AND match_key IN (
+// Размер поля по матчу целиком (MAX), иначе одна «кривая» строка выкидывает игру.
+// История: только нижний порог — раздутый field_size (>120) всё равно показываем.
+// Винрейт/форма: классика 80–120 (полные катки).
+const historyFieldClause = `AND match_key IN (
+  SELECT match_key FROM played_matches
+  GROUP BY match_key
+  HAVING MAX(COALESCE(field_size, 0)) >= ${MIN_FIELD_HISTORY}
+)`;
+const winrateFieldClause = `AND match_key IN (
   SELECT match_key FROM played_matches
   GROUP BY match_key
   HAVING MAX(COALESCE(field_size, 0)) BETWEEN ${MIN_FIELD_WINRATE} AND 120
@@ -154,7 +161,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
   const deathRows = await sql<Array<{ n: number }>>`
     SELECT COUNT(*) AS n FROM server_kills WHERE victim_steam = ${steamId}
   `;
-  // История сезона: ≥15 мин в матче. Винрейт — те же + field ≥80.
+  // История сезона: ≥15 мин, любое поле ≥2. Винрейт/форма — field 80–120.
   const historyRows = await sql.unsafe<Array<Record<string, unknown>>>(
     `SELECT ended_at, server_name, map_name, minutes, faction, result, place, field_size,
             kills, deaths, headshots, teamkills, weapon
@@ -163,7 +170,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
        ${seasonClause}
        ${playClause}
        ${decidedClause}
-       ${fieldOkClause}
+       ${historyFieldClause}
        AND (map_name <> '' OR result <> '')
      ORDER BY ended_at IS NULL, ended_at DESC, id DESC
      LIMIT 80`,
@@ -175,7 +182,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
        ${seasonClause}
        ${playClause}
        ${decidedClause}
-       ${fieldOkClause}
+       ${winrateFieldClause}
      ORDER BY ended_at IS NULL, ended_at DESC, id DESC
      LIMIT 10`,
     [steamId, season],
@@ -187,7 +194,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
        ${seasonClause}
        ${playClause}
        ${decidedClause}
-       ${fieldOkClause}`,
+       ${winrateFieldClause}`,
     [steamId, season],
   );
   const history = historyRows.map((item) => {
@@ -216,7 +223,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
      WHERE steam_id = ?
        ${seasonClause}
        ${playClause}
-       ${fieldOkClause}
+       ${historyFieldClause}
        AND faction <> ''
        AND (map_name <> '' OR result <> '')
      GROUP BY faction
