@@ -35,7 +35,8 @@ function fromUnix(value: number) {
 const matchAnchors = new Map<string, number>();
 let lastFeedAt = 0;
 
-function wallTime(matchId: string, eventTime: unknown): Date | null {
+/** eventTime из игры — секунды от старта матча; без matchId абсолютный unix не угадываем. */
+export function wallTime(matchId: string, eventTime: unknown): Date | null {
   const absolute = when(eventTime);
   if (absolute) return absolute;
   const raw = typeof eventTime === "number" ? eventTime : Number(String(eventTime ?? "").trim());
@@ -558,10 +559,16 @@ export async function reconcileOpenMatches() {
     await closeAndMark({ matchId: currentMatch, type: "match_ended" }, "", new Date());
   }
   const rows = await sql<Array<{ match_id: string; last_at: Date | null }>>`
-    SELECT k.match_id AS match_id, MAX(COALESCE(k.killed_at, k.received_at)) AS last_at
+    SELECT k.match_id AS match_id, MAX(COALESCE(
+      IF(k.killed_at >= '2024-01-01' AND k.killed_at < '2036-01-01', k.killed_at, NULL),
+      k.received_at
+    )) AS last_at
     FROM server_kills k
     WHERE k.match_id <> ''
-      AND COALESCE(k.killed_at, k.received_at) >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 DAY)
+      AND COALESCE(
+        IF(k.killed_at >= '2024-01-01' AND k.killed_at < '2036-01-01', k.killed_at, NULL),
+        k.received_at
+      ) >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 DAY)
     GROUP BY k.match_id
     HAVING COUNT(*) >= 20
   `;
@@ -569,15 +576,25 @@ export async function reconcileOpenMatches() {
   for (const row of rows) {
     const matchId = text(row.match_id, 80);
     if (!matchId || finished.includes(matchId) || matchId === currentMatch) continue;
-    const done = await sql<Array<{ n: number }>>`
-      SELECT COUNT(*) AS n FROM played_matches
-      WHERE match_key = ${matchId} AND result IN ('win', 'loss')
-    `;
-    if (Number(done[0]?.n || 0) > 0) continue;
     const lastAt = when(row.last_at) ?? new Date();
     // Не трогаем совсем свежий матч — ещё может идти.
     if (Date.now() - lastAt.getTime() < staleMs) continue;
-    await closeAndMark({ matchId, type: "match_ended" }, "", lastAt);
+    const quality = await sql<Array<{ decided: number; max_field: number | null }>>`
+      SELECT
+        SUM(result IN ('win', 'loss')) AS decided,
+        MAX(COALESCE(field_size, 0)) AS max_field
+      FROM played_matches
+      WHERE match_key = ${matchId}
+    `;
+    const decided = Number(quality[0]?.decided || 0);
+    const maxField = Number(quality[0]?.max_field || 0);
+    // Нет win/loss — закрыть. Раздутый presence (>120) — пересчитать.
+    if (decided > 0 && maxField > 0 && maxField <= 120) continue;
+    if (decided > 0 && maxField > 120) {
+      await forceCloseMatch(matchId, lastAt);
+    } else {
+      await closeAndMark({ matchId, type: "match_ended" }, "", lastAt);
+    }
     closed += 1;
     if (closed >= 8) break;
   }

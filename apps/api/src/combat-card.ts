@@ -81,8 +81,12 @@ const seasonClause = `AND (season = '' OR season = ?)`;
 // Старые записи часто без minutes — не режем их нулём. Новые: от 15 минут в матче.
 const playClause = `AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})`;
 const decidedClause = `AND result IN ('win', 'loss')`;
-// История, винрейт, форма — только матчи с ≥80 на закрытии; верх 120 режет раздутый presence.
-const fieldOkClause = `AND COALESCE(field_size, 0) BETWEEN ${MIN_FIELD_WINRATE} AND 120`;
+// История / винрейт: размер поля смотрим по матчу целиком (MAX), иначе одна «кривая» строка с field=12 выкидывает игру.
+const fieldOkClause = `AND match_key IN (
+  SELECT match_key FROM played_matches
+  GROUP BY match_key
+  HAVING MAX(COALESCE(field_size, 0)) BETWEEN ${MIN_FIELD_WINRATE} AND 120
+)`;
 
 /** Карточка боя на нашем сервере: счёт из ростера, оружие и дистанции из киллфида. */
 export async function combatCard(steamId: string): Promise<CombatCard | null> {

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { absorbFeed, when } from "./match-history.js";
+import { absorbFeed, wallTime } from "./match-history.js";
 import { sql } from "./db.js";
 
 const HEADSHOT = "Headshot";
@@ -121,13 +121,15 @@ export async function acceptFeed(body: unknown) {
     const killerSteam = steam(event.killerSteamId);
     const victimSteam = steam(event.victimSteamId);
     const suicide = tagged(event.contextTags, SUICIDE) || (killer !== "" && killer === victim) || (killerSteam !== "" && killerSteam === victimSteam);
-    const killedAt = when(event.eventTime);
+    const matchId = String(event.matchId || "").trim().slice(0, 80);
+    // eventTime — секунды матча, не unix. Без якоря только received_at.
+    const killedAt = wallTime(matchId, event.eventTime);
     const given = String(event.eventId || "").trim();
     const eventId = (given || createHash("sha256").update([killerSteam, victimSteam, killedAt?.toISOString() ?? "", String(event.cause || ""), String(event.distance || "")].join("|")).digest("hex")).slice(0, 64);
     if (seen.has(eventId)) continue;
     rows.push({
       eventId,
-      matchId: String(event.matchId || "").trim().slice(0, 80),
+      matchId,
       killedAt,
       killerSteam,
       killerName: killer,
