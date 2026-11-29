@@ -119,8 +119,9 @@ const decidedClause = `AND result IN ('win', 'loss')`;
 const historyFieldClause = `AND match_key IN (
   SELECT match_key FROM played_matches
   GROUP BY match_key
-  HAVING MAX(COALESCE(field_size, 0)) >= ${MIN_FIELD_HISTORY}
-)`;
+  HAVING MAX(COALESCE(field_size, 0)) BETWEEN ${MIN_FIELD_HISTORY} AND 120
+)
+AND ended_at IS NOT NULL`;
 const winrateFieldClause = `AND match_key IN (
   SELECT match_key FROM played_matches
   GROUP BY match_key
@@ -226,8 +227,10 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     teamkills: item.teamkills,
     weapon: item.weapon,
   }));
-  // Фиды с театром (Russia) и Nightwatch с картой (Sabatulo) — один матч; оставляем Nightwatch.
-  const historyRows = dedupeHistory([...remoteRows, ...historyRowsRaw]);
+  // Nightwatch — эталон (как в панели). Фид подмешиваем только если панели нет.
+  const historyRows = remoteRows.length
+    ? remoteRows.slice(0, 80)
+    : dedupeHistory(historyRowsRaw);
   const lastRows = await sql.unsafe<Array<{ result: string }>>(
     `SELECT result FROM played_matches
      WHERE steam_id = ?
