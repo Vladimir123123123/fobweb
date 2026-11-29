@@ -12,7 +12,7 @@ import { combatCard } from "./combat-card.js";
 import { feedSamples, reconcileOpenMatches } from "./match-history.js";
 import { bansFromPayload, punishmentsFor, rememberBans, syncBans } from "./punishments.js";
 import { acceptFeed, feedAuthorized, recentKills } from "./kill-feed.js";
-import { fightSnapshot, ingestCombat, rememberLive, squadActivity } from "./server-combat.js";
+import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivity } from "./server-combat.js";
 import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
@@ -2702,11 +2702,7 @@ const pullCombat = () => ingestCombat().then(() => report("бой")).catch((erro
 pullCombat();
 setInterval(pullCombat, 20_000).unref();
 // Полный пересчёт У/С из киллфида — иначе в топе остаются старые цифры RCON, а в профиле уже фид.
-const syncCombatBoard = () =>
-  import("./server-combat.js")
-    .then(({ reconcileCombat }) => reconcileCombat())
-    .then(() => report("бой·фид"))
-    .catch((error) => report("бой·фид", error));
+const syncCombatBoard = () => reconcileCombat().then(() => report("бой·фид")).catch((error) => report("бой·фид", error));
 syncCombatBoard();
 setInterval(syncCombatBoard, 5 * 60_000).unref();
 const pullMatches = () => reconcileOpenMatches().then((n) => report(n ? `матчи +${n}` : "матчи")).catch((error) => report("матчи", error));
