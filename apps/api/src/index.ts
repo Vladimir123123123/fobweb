@@ -2083,7 +2083,7 @@ app.get("/api/squads/:id", async (request, reply) => {
   if (!squad || (squad.status !== "approved" && squad.owner_steam_id !== viewer && !office)) return notFound(reply);
   const members = await sql`
     SELECT m.steam_id, m.role, m.status, m.created_at, m.joined_at,
-           u.persona, u.avatar, u.last_login_at,
+           u.persona, u.avatar, u.last_login_at, u.discord_id,
            c.seen_at AS server_seen,
            EXISTS(SELECT 1 FROM snapshots s WHERE s.steam_id = m.steam_id LIMIT 1) AS has_stats
     FROM squad_members m
@@ -2098,6 +2098,7 @@ app.get("/api/squads/:id", async (request, reply) => {
     const lastMs = Math.max(login, seen);
     const joined = row.joined_at || row.created_at;
     const hasStats = Boolean(Number(row.has_stats) || row.has_stats === true || row.has_stats === "1");
+    const discordId = String(row.discord_id || "").trim();
     return {
       steam_id: row.steam_id,
       role: row.role,
@@ -2107,6 +2108,7 @@ app.get("/api/squads/:id", async (request, reply) => {
       joinedAt: joined ? new Date(String(joined)).toISOString() : "",
       lastActiveAt: lastMs > 0 ? new Date(lastMs).toISOString() : "",
       inactive: !hasStats,
+      discord: /^\d{5,}$/.test(discordId),
     };
   });
   const seatRows = viewer

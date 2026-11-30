@@ -893,9 +893,22 @@ label.check input { width: auto; }
 .mate.deputy small { color: #efaa18; }
 .clan-desk { margin: 22px 0; border: 1px solid rgba(239, 170, 24, 0.35); background: #101410; padding: 0 16px 16px; }
 .clan-stats { margin: 0 0 12px; }
+.clan-flash {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(239, 170, 24, 0.55);
+  background: #1a1610;
+  color: #f0d49a;
+  font-weight: 600;
+}
+.clan-flash.ok { border-color: rgba(120, 180, 100, 0.55); color: #c8e6b0; background: #121810; }
+.clan-flash.bad { border-color: rgba(220, 90, 70, 0.65); color: #f0b0a0; background: #1a1010; }
 .clan-slots { list-style: none; display: grid; gap: 8px; margin: 12px 0; padding: 0; }
-.clan-slots li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.clan-slots select { background: #0c0e0d; color: inherit; border: 1px solid var(--line); padding: 6px 8px; }
+.clan-slots li,
+.clan-slot-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.clan-slot-meta { flex: 1 1 160px; }
+.clan-slots select { background: #0c0e0d; color: inherit; border: 1px solid var(--line); padding: 6px 8px; min-width: 12rem; max-width: 100%; }
+.clan-slots .btn { flex: 0 0 auto; }
 .mate.live { border-color: rgba(61, 186, 122, 0.7); order: -1; }
 .mate.live small { color: #3dba7a; }
 .activity { margin-top: 22px; border: 1px solid rgba(239, 170, 24, 0.35); background: #101410; }
