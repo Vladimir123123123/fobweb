@@ -7,6 +7,7 @@ import Base from "../layouts/Base.astro";
       <p class="eyebrow">Отряд со Steam</p>
       <h1>Сквады</h1>
       <p class="lead">Логотип, описание, критерии набора, Discord и состав. Заявку подаёт тот, кто вошёл через Steam. В состав попадает после решения лидера.</p>
+      <p class="note">Клановый VIP: <b>300 ₽</b> за слот. Первая покупка — от <b>10</b> слотов, докупка — от <b>1</b>. Оформление в Discord (тикет «Купить клановый VIP»). Лидер и зам выдают слоты игрокам на странице сквада.</p>
     </div>
   </div>
   <form class="squad-create panel" id="create">
@@ -30,7 +31,7 @@ import Base from "../layouts/Base.astro";
       <textarea id="criteria" maxlength="700" placeholder="Часы, роли, возраст, язык" required></textarea>
     </label>
     <div class="squad-submit">
-      <button class="btn" type="submit">Отправить на проверку</button>
+      <button class="btn-primary" type="submit">Отправить на проверку</button>
       <span class="note">Один игрок — один сквад.</span>
     </div>
   </form>
@@ -107,7 +108,7 @@ import Base from "../layouts/Base.astro";
       const waitingBanner = leader && owned.pending.some((item) => item.kind === "banner");
       return `
       <article class="squad-tile">
-        ${squad.logo ? `<img class="squad-bg" src="${esc(squad.logo)}" alt="" loading="lazy" />` : `<span class="squad-bg plain" aria-hidden="true">${esc(squad.tag)}</span>`}
+        ${squad.logo ? `<img class="squad-bg" src="${esc(squad.logo)}" alt="" loading="lazy" />` : `<span class="squad-bg plain" aria-hidden="true"></span>`}
         <span class="squad-status ${badge(squad).tone}">${badge(squad).text}</span>
         <a class="squad-row" href="/squad?id=${squad.id}">
           <span class="squad-face">

@@ -17,7 +17,20 @@ import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput } from "./shop.js";
-import { assignClanSlot, buyClanSlot, clanView, clearClanSlot, disbandSquad, finishRevoke, officerOf, pendingRevokes, removeMember, setDeputy } from "./clan.js";
+import {
+  adminGrantSlots,
+  assignClanSlot,
+  buyClanSlot,
+  clanView,
+  clearClanSlot,
+  disbandSquad,
+  finishRevoke,
+  officerOf,
+  pendingRevokes,
+  removeMember,
+  setDeputy,
+  vipBadgeOf,
+} from "./clan.js";
 import { squadWeekBoard, weekBoard } from "./week.js";
 import { steamLoginUrl, steamProfile, verifySteamLogin } from "./steam.js";
 
@@ -1243,6 +1256,7 @@ app.get("/api/players/:steamId", async (request, reply) => {
     history,
     combat: await combatCard(steamId),
     punishments: await punishmentsFor(steamId),
+    vip: await vipBadgeOf(steamId),
     squad: squad ? {
       id: squad.id,
       name: squad.name,
@@ -2620,6 +2634,26 @@ app.post("/api/admin/invites", async (request, reply) => {
     VALUES (${token}, ${steamId}, NOW() + INTERVAL 48 HOUR)
   `;
   return { url: `${config.siteOrigin}/g/${config.adminPath}?invite=${token}` };
+});
+
+/** Админ: выдать скваду N свободных VIP-слотов на days дней. Лидер/зам назначают носителей сами. */
+app.post("/api/admin/clan-slots", async (request, reply) => {
+  if (!(await isAdmin(steamIdOf(request)))) return notFound(reply);
+  const body = asObject(request.body);
+  const tag = text(body?.tag, 8).toUpperCase();
+  const count = Math.round(Number(body?.count));
+  const days = Math.round(Number(body?.days));
+  let squadId = Math.round(Number(body?.squadId));
+  if ((!Number.isInteger(squadId) || squadId < 1) && tag) {
+    const found = await sql<{ id: number }[]>`
+      SELECT id FROM squads WHERE status = 'approved' AND UPPER(tag) = ${tag} LIMIT 1
+    `;
+    squadId = Number(found[0]?.id || 0);
+  }
+  const result = await adminGrantSlots(squadId, count, days);
+  if (result.error === "gone") return notFound(reply);
+  if (result.error) return reply.code(400).send({ error: result.error });
+  return { ok: true, ...result, squadId };
 });
 
 app.post("/api/admin/players/:steamId/hide", async (request, reply) => {

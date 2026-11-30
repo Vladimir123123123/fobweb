@@ -107,7 +107,7 @@ import Base from "../layouts/Base.astro";
             </table>
           </div>
         </section>` : "";
-      type ClanSlot = { id: number; until: string; holder: string; holderName: string };
+      type ClanSlot = { id: number; until: string; holder: string; holderName: string; lockedUntil?: string };
       const clan = data.clan as { coins?: number; price?: number; days?: number; slots?: ClanSlot[] } | null;
       const slots = clan?.slots ?? [];
       const held = new Map(slots.filter((slot) => slot.holder).map((slot) => [slot.holder, slot.until]));
@@ -181,16 +181,20 @@ import Base from "../layouts/Base.astro";
           const freePeople = rosterRows.filter((member) => !held.has(member.steam_id));
           const lines = slots.map((slot) => {
             if (slot.holder) {
-              return `<li><b>до ${esc(ruDate(slot.until))}</b> · ${esc(slot.holderName || slot.holder)} <button class="btn ghost small" type="button" data-clear-slot="${slot.id}">Снять</button></li>`;
+              const locked = slot.lockedUntil ? ` · смена с ${esc(ruDate(slot.lockedUntil))}` : "";
+              const clearBtn = slot.lockedUntil
+                ? `<span class="note">смена через 24ч</span>`
+                : `<button class="btn ghost small" type="button" data-clear-slot="${slot.id}">Снять</button>`;
+              return `<li><b>до ${esc(ruDate(slot.until))}</b> · ${esc(slot.holderName || slot.holder)}${locked} ${clearBtn}</li>`;
             }
             const options = freePeople.map((member) => `<option value="${member.steam_id}">${esc(member.persona ?? member.steam_id)}</option>`).join("");
             return `<li><b>до ${esc(ruDate(slot.until))}</b> · свободен <select data-slot-holder="${slot.id}">${options}</select> <button class="btn small" type="button" data-assign="${slot.id}">Выдать</button></li>`;
           }).join("");
           const price = Number(clan.price) || 0;
           return `<section class="clan-desk">
-            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты состава копируются в казну. Слот покупается отсюда, и вы сами выбираете, кому его выдать.</p></div>
+            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты — в казну (слот за очки ниже). За рубли: <b>300 ₽</b> за слот, первая покупка от <b>10</b>, докупка от <b>1</b> — тикет «Клановый VIP» в Discord. Выдаёте сами; смена носителя — через 24 часа после выдачи.</p></div>
             <p class="clan-stats"><b>${Number(clan.coins) || 0}</b> очков в казне · <b>${slots.length}</b> VIP ${slotWord(slots.length)} · ${esc(paid)}</p>
-            ${price > 0 ? `<button class="btn small" id="buy-slot" type="button">Купить слот · ${price} очков · ${Number(clan.days) || 0} дней</button>` : `<p class="note">Покупка слота сейчас закрыта.</p>`}
+            ${price > 0 ? `<button class="btn small" id="buy-slot" type="button">Купить слот · ${price} очков · ${Number(clan.days) || 0} дней</button>` : `<p class="note">Покупка слота за очки сейчас закрыта.</p>`}
             ${lines ? `<ul class="clan-slots">${lines}</ul>` : ""}
             ${office === "leader" ? `<button class="btn ghost small" id="disband" type="button">Расформировать состав</button>` : ""}
           </section>`;
@@ -286,6 +290,7 @@ import Base from "../layouts/Base.astro";
         held: "У этого игрока уже есть слот.",
         taken: "Этот слот уже выдан.",
         gone: "Слот или игрок уже изменились.",
+        cooldown: "Смена носителя VIP доступна через 24 часа после выдачи.",
       };
       document.querySelector("#buy-slot")?.addEventListener("click", async () => {
         const note = document.querySelector("#squad-note")!;
@@ -304,10 +309,16 @@ import Base from "../layouts/Base.astro";
         button.addEventListener("click", async () => {
           const note = document.querySelector("#squad-note")!;
           const select = document.querySelector<HTMLSelectElement>(`[data-slot-holder="${button.dataset.assign}"]`);
+          const who = select?.selectedOptions[0]?.textContent?.trim() || "игрока";
+          if (!select?.value) {
+            note.textContent = "Выберите участника.";
+            return;
+          }
+          if (!window.confirm(`Выдать VIP-слот игроку ${who}?\n\nСистема сама выдаст роль Спонсор в Discord.\nСменить носителя можно будет через 24 часа.`)) return;
           const sent = await fetch(`/api/squads/${id}/slots/${button.dataset.assign}/assign`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ steamId: select?.value ?? "" }),
+            body: JSON.stringify({ steamId: select.value }),
           });
           const body = await sent.json().catch(() => ({}));
           if (sent.status === 401) {
@@ -321,13 +332,14 @@ import Base from "../layouts/Base.astro";
       document.querySelectorAll<HTMLButtonElement>("[data-clear-slot]").forEach((button) => {
         button.addEventListener("click", async () => {
           const note = document.querySelector("#squad-note")!;
-          if (!window.confirm("Снять VIP с этого игрока? Слот снова станет свободным.")) return;
+          if (!window.confirm("Снять VIP с этого игрока? Слот снова станет свободным. Новый носитель — только через 24 часа после прошлой выдачи.")) return;
           const sent = await fetch(`/api/squads/${id}/slots/${button.dataset.clearSlot}/clear`, { method: "POST" });
+          const body = await sent.json().catch(() => ({}));
           if (sent.status === 401) {
             location.href = `/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}`;
             return;
           }
-          note.textContent = sent.ok ? "VIP снят. Роль исчезнет в течение минуты, если другого срока нет." : "Снять слот не получилось.";
+          note.textContent = sent.ok ? "VIP снят. Роль исчезнет в течение минуты, если другого срока нет." : clanErrors[String(body.error)] || "Снять слот не получилось.";
           if (sent.ok) location.reload();
         });
       });

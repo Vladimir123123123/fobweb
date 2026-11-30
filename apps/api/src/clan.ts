@@ -2,21 +2,40 @@ import { sql, type Sql } from "./db.js";
 
 export type Office = "leader" | "deputy";
 
-type SlotRow = { id: number; until_at: Date | string; holder_steam: string | null; persona: string | null };
+type SlotRow = {
+  id: number;
+  until_at: Date | string;
+  holder_steam: string | null;
+  persona: string | null;
+  assigned_at?: Date | string | null;
+};
 
-function asDate(value: Date | string) {
+const HOLD_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function asDate(value: Date | string | null | undefined) {
+  if (value == null) return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+function cooldownUntil(assignedAt: Date | string | null | undefined) {
+  const stamp = asDate(assignedAt);
+  if (!stamp) return null;
+  const unlock = new Date(stamp.getTime() + HOLD_COOLDOWN_MS);
+  return unlock.getTime() > Date.now() ? unlock : null;
+}
+
 function slotCard(row: SlotRow) {
   const until = asDate(row.until_at);
+  const lockedUntil = cooldownUntil(row.assigned_at);
   return {
     id: Number(row.id),
     until: until ? until.toISOString() : "",
     holder: row.holder_steam || "",
     holderName: row.persona || row.holder_steam || "",
+    assignedAt: asDate(row.assigned_at)?.toISOString() || "",
+    lockedUntil: lockedUntil ? lockedUntil.toISOString() : "",
   };
 }
 
@@ -66,7 +85,7 @@ async function offer(tx: Sql = sql) {
 
 async function liveSlots(squadId: number) {
   return sql<SlotRow[]>`
-    SELECT sl.id, sl.until_at, sl.holder_steam, u.persona
+    SELECT sl.id, sl.until_at, sl.holder_steam, sl.assigned_at, u.persona
     FROM squad_slots sl
     LEFT JOIN users u ON u.steam_id = sl.holder_steam
     WHERE sl.squad_id = ${squadId} AND sl.until_at > NOW(3)
@@ -84,6 +103,8 @@ export async function clanView(squadId: number, office: Office | null) {
     coins: Number(money[0]?.coins) || 0,
     price: product?.price ?? 0,
     days: product?.days ?? 0,
+    rubSlot: 300,
+    rubMin: 10,
   };
 }
 
@@ -101,7 +122,7 @@ async function queueRevoke(tx: Sql, steamId: string, until: Date) {
 
 async function clearHolder(tx: Sql, squadId: number, steamId: string) {
   const slots = await tx<SlotRow[]>`
-    SELECT id, until_at, holder_steam, NULL AS persona
+    SELECT id, until_at, holder_steam, assigned_at, NULL AS persona
     FROM squad_slots
     WHERE squad_id = ${squadId} AND holder_steam = ${steamId}
     FOR UPDATE
@@ -109,7 +130,7 @@ async function clearHolder(tx: Sql, squadId: number, steamId: string) {
   for (const slot of slots) {
     const until = asDate(slot.until_at);
     if (until) await queueRevoke(tx, steamId, until);
-    await tx`UPDATE squad_slots SET holder_steam = NULL WHERE id = ${slot.id}`;
+    await tx`UPDATE squad_slots SET holder_steam = NULL, assigned_at = NULL WHERE id = ${slot.id}`;
   }
 }
 
@@ -126,8 +147,8 @@ export async function buyClanSlot(squadId: number, steamId: string) {
     if (!paid[0]?.affected) return { error: "poor" as const };
     const until = new Date(Date.now() + product.days * 86_400_000);
     await tx`
-      INSERT INTO squad_slots (squad_id, until_at, holder_steam)
-      VALUES (${squadId}, ${until}, NULL)
+      INSERT INTO squad_slots (squad_id, until_at, holder_steam, assigned_at)
+      VALUES (${squadId}, ${until}, NULL, NULL)
     `;
     await tx`
       INSERT INTO shop_orders (steam_id, product_id, title, price, kind, days)
@@ -137,13 +158,32 @@ export async function buyClanSlot(squadId: number, steamId: string) {
   });
 }
 
+/** Админ выдаёт квоту слотов на N дней — без казны. Лидер/зам сами назначают носителей. */
+export async function adminGrantSlots(squadId: number, count: number, days: number) {
+  if (!Number.isInteger(squadId) || squadId < 1) return { error: "bad_request" as const };
+  if (!Number.isInteger(count) || count < 1 || count > 100) return { error: "bad_request" as const };
+  if (!Number.isInteger(days) || days < 1 || days > 366) return { error: "bad_request" as const };
+  const squad = await sql`SELECT id FROM squads WHERE id = ${squadId} AND status = 'approved'`;
+  if (!squad.length) return { error: "gone" as const };
+  const until = new Date(Date.now() + days * 86_400_000);
+  await sql.begin(async (tx) => {
+    for (let i = 0; i < count; i += 1) {
+      await tx`
+        INSERT INTO squad_slots (squad_id, until_at, holder_steam, assigned_at)
+        VALUES (${squadId}, ${until}, NULL, NULL)
+      `;
+    }
+  });
+  return { error: "" as const, until: until.toISOString(), count, days };
+}
+
 export async function assignClanSlot(squadId: number, actor: string, slotId: number, target: string) {
   const office = await officerOf(squadId, actor);
   if (!office) return { error: "forbidden" as const };
   if (!/^\d{17}$/.test(target)) return { error: "bad_request" as const };
   return sql.begin(async (tx) => {
     const slots = await tx<SlotRow[]>`
-      SELECT id, until_at, holder_steam, NULL AS persona
+      SELECT id, until_at, holder_steam, assigned_at, NULL AS persona
       FROM squad_slots
       WHERE id = ${slotId} AND squad_id = ${squadId}
       FOR UPDATE
@@ -179,7 +219,11 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
       INSERT INTO shop_grants (order_id, steam_id, discord_id, kind, days, status, until_at)
       VALUES (${Number(order[0]?.id ?? 0)}, ${target}, ${discordId}, ${"clanvip"}, ${days}, ${"pending"}, ${until})
     `;
-    await tx`UPDATE squad_slots SET holder_steam = ${target} WHERE id = ${slotId}`;
+    await tx`
+      UPDATE squad_slots
+      SET holder_steam = ${target}, assigned_at = NOW(3)
+      WHERE id = ${slotId}
+    `;
     return { error: "" as const };
   });
 }
@@ -189,15 +233,16 @@ export async function clearClanSlot(squadId: number, actor: string, slotId: numb
   if (!office) return { error: "forbidden" as const };
   return sql.begin(async (tx) => {
     const slots = await tx<SlotRow[]>`
-      SELECT id, until_at, holder_steam, NULL AS persona
+      SELECT id, until_at, holder_steam, assigned_at, NULL AS persona
       FROM squad_slots WHERE id = ${slotId} AND squad_id = ${squadId} FOR UPDATE
     `;
     const slot = slots[0];
     const until = slot ? asDate(slot.until_at) : null;
     if (!slot || !until) return { error: "gone" as const };
     if (!slot.holder_steam) return { error: "" as const };
+    if (cooldownUntil(slot.assigned_at)) return { error: "cooldown" as const };
     await queueRevoke(tx, slot.holder_steam, until);
-    await tx`UPDATE squad_slots SET holder_steam = NULL WHERE id = ${slotId}`;
+    await tx`UPDATE squad_slots SET holder_steam = NULL, assigned_at = NULL WHERE id = ${slotId}`;
     return { error: "" as const };
   });
 }
@@ -240,7 +285,7 @@ export async function disbandSquad(squadId: number, actor: string) {
   if (office !== "leader") return { error: "forbidden" as const };
   return sql.begin(async (tx) => {
     const slots = await tx<SlotRow[]>`
-      SELECT id, until_at, holder_steam, NULL AS persona
+      SELECT id, until_at, holder_steam, assigned_at, NULL AS persona
       FROM squad_slots
       WHERE squad_id = ${squadId} AND holder_steam IS NOT NULL
       FOR UPDATE
@@ -275,4 +320,34 @@ export async function finishRevoke(id: number) {
     UPDATE shop_revokes SET status = 'done' WHERE id = ${id} AND status = 'pending'
   `;
   return Boolean(updated[0]?.affected);
+}
+
+/** Рамка профиля: clanvip важнее личного vip. */
+export async function vipBadgeOf(steamId: string): Promise<"vip" | "clanvip" | null> {
+  if (!/^\d{17}$/.test(steamId)) return null;
+  const clan = await sql`SELECT 1 FROM squad_slots WHERE holder_steam = ${steamId} AND until_at > NOW(3) LIMIT 1`;
+  if (clan.length) return "clanvip";
+  const grants = await sql<Array<{ kind: string }>>`
+    SELECT kind FROM shop_grants
+    WHERE steam_id = ${steamId}
+      AND status IN ('done', 'pending')
+      AND (until_at IS NULL OR until_at > NOW(3))
+    ORDER BY id DESC
+    LIMIT 20
+  `;
+  if (grants.some((row) => row.kind === "clanvip")) return "clanvip";
+  if (grants.some((row) => row.kind === "vip")) return "vip";
+  const side = await sql<Array<{ vips: string | null }>>`SELECT vips FROM home_side WHERE id = 1`;
+  const raw = side[0]?.vips;
+  if (!raw) return null;
+  try {
+    const list = JSON.parse(raw) as Array<{ steamId?: string; kind?: string; until?: string }>;
+    if (!Array.isArray(list)) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const hit = list.find((row) => row.steamId === steamId && (!row.until || row.until >= today));
+    if (!hit) return null;
+    return hit.kind === "clanvip" ? "clanvip" : "vip";
+  } catch {
+    return null;
+  }
 }

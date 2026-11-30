@@ -432,6 +432,7 @@ CREATE TABLE IF NOT EXISTS squad_slots (
   squad_id bigint NOT NULL,
   until_at datetime(3) NOT NULL,
   holder_steam varchar(20) NULL,
+  assigned_at datetime(3) NULL,
   CONSTRAINT slots_squad FOREIGN KEY (squad_id) REFERENCES squads (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

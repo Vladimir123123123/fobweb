@@ -279,6 +279,13 @@ for (const gun of [...catalog.weapons, ...catalog.sidearms]) {
             ? "Цифр ещё нет. Сделай по шагам: 1) полностью закрой WARDOGS; 2) нажми «Обновить статистику» или «Снять из игры»; 3) подтверди Steam. Пока игра открыта — снимок не пишется."
             : "";
       const syncText = [rewardNote, syncNote].filter(Boolean).join(" ");
+      const vipKind = profile.vip === "clanvip" || profile.vip === "vip" ? profile.vip : "";
+      const vipFrame = vipKind === "clanvip" ? " frame-clanvip" : vipKind === "vip" ? " frame-vip" : "";
+      const vipMark = vipKind === "clanvip"
+        ? `<span class="dossier-vip-mark clanvip">VIP КЛАНА</span>`
+        : vipKind === "vip"
+          ? `<span class="dossier-vip-mark vip">VIP</span>`
+          : "";
       root.innerHTML = `
         <article class="dossier"${accent ? ` data-accent="${accent}"` : ""}>
           <header class="dossier-hero${portrait ? " has-op" : ""}">
@@ -286,7 +293,8 @@ for (const gun of [...catalog.weapons, ...catalog.sidearms]) {
             ${user.avatar ? `<img class="dossier-bg dossier-tint" alt="" src="${esc(user.avatar)}" />` : ""}
             <div class="dossier-id">
               <div class="dossier-face">
-                <img class="dossier-avatar" alt="" src="${esc(user.avatar ?? "")}" />
+                <img class="dossier-avatar${vipFrame}" alt="" src="${esc(user.avatar ?? "")}" />
+                ${vipMark}
                 ${logo ? `<img class="dossier-clan" alt="" src="${esc(logo)}" />` : ""}
               </div>
               <div>

@@ -77,6 +77,7 @@ export function getStaticPaths() {
       <h1>Сводка</h1>
       <nav class="desk-nav" id="desk-nav">
         <button type="button" data-desk="home" class="on">Сводка</button>
+        <button type="button" data-desk="clanvip">VIP слоты</button>
         <button type="button" data-desk="guides">Гайды</button>
         <button type="button" data-desk="players">Игроки</button>
         <button type="button" data-desk="squads">Сквады${queue ? ` ${queue}` : ""}</button>
@@ -100,6 +101,24 @@ export function getStaticPaths() {
         <h2>Поисковые запросы</h2>
         <p class="note">Крупнее — чаще. Серые — формулировки, под которые подписаны страницы. Яркие — слова, которые поисковик передал вместе с переходом. Google часто их не отдаёт.</p>
         ${cloud(data.searchHits ?? [], data.searchTags ?? [])}
+      </section>
+      <section class="desk" data-desk="clanvip" hidden>
+        <h2>Квота VIP-слотов клану</h2>
+        <p class="note">Выдаёте свободные слоты на N дней. Лидер и зам сами назначают, кому выдать. За рубли: 300 ₽/слот, первая покупка от 10, докупка от 1 — через Discord.</p>
+        <form id="clan-slot-form" class="guide-form">
+          <div class="desk-split">
+            <label>Тег сквада
+              <select id="clan-slot-tag" required>
+                <option value="">Выберите</option>
+                ${(data.squads as Array<{ id: number; tag: string; name: string; status: string }>).filter((s) => s.status === "approved").map((s) => `<option value="${esc(s.tag)}">[${esc(s.tag)}] ${esc(s.name)}</option>`).join("")}
+              </select>
+            </label>
+            <label>Слотов<input id="clan-slot-count" type="number" min="1" max="100" value="10" required></label>
+            <label>Дней<input id="clan-slot-days" type="number" min="1" max="366" value="30" required></label>
+          </div>
+          <button class="btn" type="submit">Выдать квоту</button>
+          <p id="clan-slot-note" class="note"></p>
+        </form>
       </section>
       <section class="desk" data-desk="guides" hidden>
         <h2>Гайды</h2>
@@ -233,6 +252,29 @@ export function getStaticPaths() {
       if (name === "quests") loadQuests();
       if (name === "shop") loadShop();
     };
+    gate.querySelector("#clan-slot-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const note = gate.querySelector("#clan-slot-note");
+      const tag = gate.querySelector<HTMLSelectElement>("#clan-slot-tag")?.value || "";
+      const count = Number(gate.querySelector<HTMLInputElement>("#clan-slot-count")?.value || 0);
+      const days = Number(gate.querySelector<HTMLInputElement>("#clan-slot-days")?.value || 0);
+      if (!tag) {
+        if (note) note.textContent = "Выберите тег сквада.";
+        return;
+      }
+      if (!window.confirm(`Выдать скваду [${tag}] ${count} VIP-слот(ов) на ${days} дн.?`)) return;
+      const sent = await fetch("/api/admin/clan-slots", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tag, count, days }),
+      });
+      const body = await sent.json().catch(() => ({}));
+      if (note) {
+        note.textContent = sent.ok
+          ? `Готово: ${body.count || count} слотов до ${String(body.until || "").slice(0, 10)}. Лидер выдаст носителей на странице сквада.`
+          : "Не вышло. Проверьте тег, число слотов и дни.";
+      }
+    });
     gate.querySelector("#desk-nav")?.addEventListener("click", (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>("button");
       if (button?.dataset.desk) openDesk(button.dataset.desk);

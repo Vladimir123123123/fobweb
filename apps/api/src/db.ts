@@ -100,6 +100,7 @@ export async function migrate() {
   await ensureColumn("server_combat", "first_seen", "datetime(3) NULL");
   await ensureColumn("match_presence", "first_seen", "datetime(3) NULL");
   await ensureColumn("shop_grants", "until_at", "datetime(3) NULL");
+  await ensureColumn("squad_slots", "assigned_at", "datetime(3) NULL");
   await ensureColumn("server_kills", "received_at", "datetime(3) NULL");
   await ensureColumn("auth_jobs", "reward", "smallint NOT NULL DEFAULT -1");
   await ensureColumn("quest_runs", "announced", "tinyint NOT NULL DEFAULT 0");
