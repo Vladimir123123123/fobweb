@@ -33,6 +33,15 @@ import {
   vipBadgeOf,
 } from "./clan.js";
 import { squadWeekBoard, weekBoard } from "./week.js";
+import {
+  buySquadPromo,
+  listLivePromos,
+  mediaIsLivePromo,
+  officerPromoDesk,
+  promoOf,
+  PROMO_DAYS,
+  PROMO_PRICE,
+} from "./promo.js";
 import { resolveSteamRef, steamLoginUrl, steamProfile, verifySteamLogin } from "./steam.js";
 
 function trackerRequest(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) {
@@ -1787,27 +1796,41 @@ app.post("/api/internal/sync", async (request, reply) => {
 });
 
 app.get("/api/squad-ads", async () => {
-  const rows = await sql<{ id: number; name: string; tag: string; banner_path: string; discord_url: string }[]>`
-    SELECT id, name, tag, banner_path, discord_url
-    FROM squads
-    WHERE status = 'approved' AND banner_path IS NOT NULL AND discord_url <> ''
-    ORDER BY id
-  `;
-  return {
-    ads: rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      tag: row.tag,
-      image: `/api/media/${row.banner_path}`,
-      href: row.discord_url,
-    })),
-  };
+  const ads = await listLivePromos();
+  return { price: PROMO_PRICE, days: PROMO_DAYS, ads };
+});
+
+app.get("/api/squad-ads/mine", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  return officerPromoDesk(steamId);
+});
+
+app.post("/api/squad-ads", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  const body = asObject(request.body);
+  const squadId = Number(body?.squadId);
+  if (!Number.isInteger(squadId) || squadId < 1) return reply.code(400).send({ error: "bad_request" });
+  const rawImage = typeof body?.image === "string" ? body.image : "";
+  const image = rawImage ? imageFile(rawImage) : null;
+  if (rawImage && !image) return reply.code(400).send({ error: "image" });
+  const result = await buySquadPromo(squadId, steamId, image);
+  if (result.error === "forbidden") return notFound(reply);
+  if (result.error) return reply.code(400).send({ error: result.error });
+  await sql`INSERT INTO events (name, steam_id) VALUES ('squad_promo', ${steamId})`;
+  return { ok: true, until: result.until, remain: result.remain, image: result.image, price: PROMO_PRICE, days: PROMO_DAYS };
 });
 
 app.get("/api/media/:file", async (request, reply) => {
   const file = (request.params as { file: string }).file;
   const media = readMedia(file);
   if (!media) return notFound(reply);
+  if (await mediaIsLivePromo(file)) {
+    reply.header("cache-control", "public, max-age=600");
+    reply.header("content-type", media.type);
+    return reply.send(media.bytes);
+  }
   const rows = await sql<{ status: string; owner_steam_id: string; squad_status: string; banner_path: string | null; logo_path: string | null }[]>`
     SELECT a.status, sq.owner_steam_id, sq.status AS squad_status, sq.banner_path, sq.logo_path
     FROM squad_assets a
@@ -2092,6 +2115,7 @@ app.get("/api/squads/:id", async (request, reply) => {
   const activity = office
     ? await squadActivity(memberCards.filter((member) => member.status === "member").map((member) => String(member.steam_id)))
     : null;
+  const promo = await promoOf(id);
   return {
     squad: {
       ...squad,
@@ -2102,6 +2126,13 @@ app.get("/api/squads/:id", async (request, reply) => {
     mine: Boolean(office),
     office: office ?? "",
     clan: await clanView(id, office),
+    promo: office || promo
+      ? {
+          price: PROMO_PRICE,
+          days: PROMO_DAYS,
+          ...(promo ?? { image: "", until: "", remain: "" }),
+        }
+      : null,
     seat: seatRows[0] ?? null,
     activity,
   };

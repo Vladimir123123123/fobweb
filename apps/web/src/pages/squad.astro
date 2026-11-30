@@ -212,6 +212,22 @@ import Base from "../layouts/Base.astro";
           </div>
         </article>
         ${slots.length && !staff ? `<p class="note">VIP: ${slots.length} ${slotWord(slots.length)}. ${esc([...new Set(slots.map((slot) => ruDate(slot.until)))].length === 1 ? `Оплачены до ${ruDate(slots[0].until)}` : "Сроки у слотов разные")}</p>` : ""}
+        ${staff ? (() => {
+          const promo = data.promo as { price?: number; days?: number; until?: string; remain?: string; image?: string } | null;
+          const price = Number(promo?.price) || 600;
+          const days = Number(promo?.days) || 7;
+          const live = Boolean(promo?.until);
+          return `<section class="promo-desk">
+            <div class="hall-head"><h2>Баннер на главной</h2><p class="note">${price} очков казны · ${days} дней в ротации</p></div>
+            <div class="promo-desk-row">
+              <p class="note">${live
+                ? `Ваш баннер в ротации. Осталось: <b>${esc(promo?.remain || "—")}</b>`
+                : "Сейчас баннера в ленте нет."}</p>
+              <button class="btn small" type="button" id="promo-renew">${live ? `Продлить за ${price} очков` : `Разместить за ${price} очков`}</button>
+            </div>
+            ${promo?.image ? `<img class="promo-preview" src="${esc(promo.image)}" alt="" />` : ""}
+          </section>`;
+        })() : ""}
         ${staff && clan ? (() => {
           const dates = [...new Set(slots.map((slot) => ruDate(slot.until)))];
           const paid = slots.length ? (dates.length === 1 ? `Оплачены до ${dates[0]}` : "Сроки у слотов разные") : "Оплаченных слотов нет";
@@ -337,7 +353,27 @@ import Base from "../layouts/Base.astro";
         gone: "Слот или игрок уже изменились.",
         cooldown: "Смена носителя VIP доступна через 24 часа после выдачи.",
         inactive: "Сначала игрок должен обновить статистику на сайте. VIP таким не выдаём.",
+        image: "Сначала загрузите баннер сквада или картинку на главной.",
       };
+      document.querySelector("#promo-renew")?.addEventListener("click", async () => {
+        const note = document.querySelector("#squad-note")!;
+        const price = Number((data.promo as { price?: number } | null)?.price) || 600;
+        if (!window.confirm(`Списать ${price} очков казны за 7 дней баннера на главной?`)) return;
+        const sent = await fetch("/api/squad-ads", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ squadId: Number(id) }),
+        });
+        const body = await sent.json().catch(() => ({}));
+        if (sent.status === 401) {
+          location.href = `/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}`;
+          return;
+        }
+        note.textContent = sent.ok
+          ? `Баннер в ротации. Осталось ${body.remain || "7 дней"}.`
+          : clanErrors[String(body.error)] || "Разместить баннер не получилось.";
+        if (sent.ok) location.reload();
+      });
       document.querySelector("#add-mate")?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const note = document.querySelector("#squad-note")!;

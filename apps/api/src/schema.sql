@@ -428,6 +428,16 @@ CREATE TABLE IF NOT EXISTS squad_wallets (
   CONSTRAINT wallet_squad FOREIGN KEY (squad_id) REFERENCES squads (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS squad_promos (
+  squad_id bigint NOT NULL PRIMARY KEY,
+  image_path varchar(80) NOT NULL,
+  until_at datetime(3) NOT NULL,
+  updated_at datetime(3) NOT NULL DEFAULT current_timestamp(3) ON UPDATE current_timestamp(3),
+  CONSTRAINT promos_squad FOREIGN KEY (squad_id) REFERENCES squads (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE INDEX IF NOT EXISTS squad_promos_live ON squad_promos (until_at);
+
 CREATE TABLE IF NOT EXISTS squad_slots (
   id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
   squad_id bigint NOT NULL,
