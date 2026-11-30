@@ -1127,7 +1127,7 @@ app.get("/api/ratings", async (request) => {
   const season = text(query.season, 20) || config.season;
   const q = text(query.q, 40).replace(/[%_]/g, "");
   if (!/^[a-z_]+$/.test(column)) return { season, sort, players: [] };
-  // Снимок сезона или игрок, которого видели на нашем сервере. Скрытый профиль сайта не показываем.
+  // Только кто снял снимок карьеры в сезоне. Без снимка в рейтинге не показываем.
   const rows = await sql.unsafe(
     `SELECT ids.steam_id, COALESCE(s.season, ?) AS season, s.wardog_level, s.xp, s.account_value, s.cash, s.gold, s.unlocks,
             s.role_assault, s.role_medic, s.role_recon, s.role_support, s.role_driver, s.role_pilot,
@@ -1161,11 +1161,6 @@ app.get("/api/ratings", async (request) => {
          GROUP BY steam_id
        ) latest ON latest.steam_id = u.steam_id
        WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
-       UNION
-       SELECT c.steam_id
-       FROM server_combat c
-       LEFT JOIN users u ON u.steam_id = c.steam_id
-       WHERE u.steam_id IS NULL OR (u.hide_leaderboard = 0 AND u.cis_opt_in = 1)
      ) ids
      LEFT JOIN users u ON u.steam_id = ids.steam_id
      LEFT JOIN (
@@ -1554,9 +1549,10 @@ app.get("/api/bot/elo", async (request, reply) => {
            COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona,
            u.discord_id
     FROM player_elo e
-    LEFT JOIN users u ON u.steam_id = e.steam_id
+    INNER JOIN users u ON u.steam_id = e.steam_id
     LEFT JOIN server_combat c ON c.steam_id = e.steam_id
-    WHERE COALESCE(u.hide_leaderboard, 0) = 0
+    WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
+      AND EXISTS (SELECT 1 FROM snapshots s WHERE s.steam_id = e.steam_id LIMIT 1)
     ORDER BY e.rating DESC, e.games DESC, e.steam_id ASC
     LIMIT 100
   `;
