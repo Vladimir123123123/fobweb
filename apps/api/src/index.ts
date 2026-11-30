@@ -1127,7 +1127,7 @@ app.get("/api/ratings", async (request) => {
   const season = text(query.season, 20) || config.season;
   const q = text(query.q, 40).replace(/[%_]/g, "");
   if (!/^[a-z_]+$/.test(column)) return { season, sort, players: [] };
-  // Только кто снял снимок карьеры в сезоне. Без снимка в рейтинге не показываем.
+  // В рейтинге только свежий снимок карьеры (не старше 48 часов).
   const rows = await sql.unsafe(
     `SELECT ids.steam_id, COALESCE(s.season, ?) AS season, s.wardog_level, s.xp, s.account_value, s.cash, s.gold, s.unlocks,
             s.role_assault, s.role_medic, s.role_recon, s.role_support, s.role_driver, s.role_pilot,
@@ -1159,6 +1159,7 @@ app.get("/api/ratings", async (request) => {
          FROM snapshots
          WHERE season = ?
          GROUP BY steam_id
+         HAVING MAX(created_at) > NOW(3) - INTERVAL 48 HOUR
        ) latest ON latest.steam_id = u.steam_id
        WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
      ) ids
@@ -1552,7 +1553,12 @@ app.get("/api/bot/elo", async (request, reply) => {
     INNER JOIN users u ON u.steam_id = e.steam_id
     LEFT JOIN server_combat c ON c.steam_id = e.steam_id
     WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
-      AND EXISTS (SELECT 1 FROM snapshots s WHERE s.steam_id = e.steam_id LIMIT 1)
+      AND EXISTS (
+        SELECT 1 FROM snapshots s
+        WHERE s.steam_id = e.steam_id
+          AND s.created_at > NOW(3) - INTERVAL 48 HOUR
+        LIMIT 1
+      )
     ORDER BY e.rating DESC, e.games DESC, e.steam_id ASC
     LIMIT 100
   `;
