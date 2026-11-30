@@ -756,6 +756,16 @@ main > :not(.home-hero) {
 .mate:hover img, .mate:hover .mate-fallback, .mate:focus-within img, .mate.live img { filter: none; border-color: var(--primary); box-shadow: 0 0 24px rgba(255, 170, 0, 0.35); }
 .mate strong { max-width: 100%; font-family: var(--font-hud); font-weight: 400; letter-spacing: 0.04em; }
 .mate-id { font-style: normal; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.16em; color: rgba(255, 255, 255, 0.4); }
+.mate-meta {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.38);
+  line-height: 1.35;
+}
 .mate-actions { order: 4; flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 0 10px 12px; opacity: 0.14; transform: translateY(4px); transition: opacity 0.3s ease, transform 0.3s ease; }
 .mate:hover .mate-actions, .mate:focus-within .mate-actions, .mate.wait .mate-actions { opacity: 1; transform: none; }
 .mate-actions .btn { padding: 6px 9px; font-size: 10px; }

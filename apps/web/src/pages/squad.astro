@@ -45,7 +45,16 @@ import Base from "../layouts/Base.astro";
     } else {
       const data = await response.json();
       const squad = data.squad;
-      const members = data.members as Array<{ steam_id: string; role: string; status: string; persona: string | null; avatar: string | null }>;
+      type Mate = {
+        steam_id: string;
+        role: string;
+        status: string;
+        persona: string | null;
+        avatar: string | null;
+        joinedAt?: string;
+        lastActiveAt?: string;
+      };
+      const members = data.members as Mate[];
       const seat = data.seat as { squad_id: number; status: string } | null;
       const onThis = Boolean(seat) && String(seat?.squad_id) === id;
       const memberHere = onThis && seat?.status === "member";
@@ -56,13 +65,37 @@ import Base from "../layouts/Base.astro";
       const mine = me.user?.steam_id ? String(me.user.steam_id) : "";
       const rosterRows = members.filter((member) => member.status === "member");
       const applications = staff ? members.filter((member) => member.status === "pending") : [];
-      const person = (member: { steam_id: string; persona: string | null; avatar: string | null }, label: string) => `
+      const shortWhen = (iso: string | undefined) => {
+        if (!iso) return "—";
+        const at = new Date(iso).getTime();
+        if (!Number.isFinite(at)) return "—";
+        const dayMs = 86_400_000;
+        const mskDay = (ms: number) => {
+          const d = new Date(ms + 3 * 60 * 60 * 1000);
+          return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+        };
+        const days = Math.round((mskDay(Date.now()) - mskDay(at)) / dayMs);
+        if (days <= 0) return "сегодня";
+        if (days === 1) return "вчера";
+        if (days < 7) return `${days} дн. назад`;
+        return new Intl.DateTimeFormat("ru-RU", {
+          timeZone: "Europe/Moscow",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }).format(new Date(iso));
+      };
+      const mateMeta = (member: Mate) => `
+            <em class="mate-meta" title="${esc(member.lastActiveAt || "")}">активность · ${esc(shortWhen(member.lastActiveAt))}</em>
+            <em class="mate-meta" title="${esc(member.joinedAt || "")}">принят · ${esc(shortWhen(member.joinedAt))}</em>`;
+      const person = (member: Mate, label: string, extra = "") => `
         <a href="/p?id=${member.steam_id}">
           ${member.avatar ? `<img src="${esc(member.avatar)}" alt="" />` : `<span class="mate-fallback">${esc((member.persona ?? "?").slice(0, 1))}</span>`}
           <span>
             <strong>${esc(member.persona ?? member.steam_id)}</strong>
             <small>${label}</small>
             <em class="mate-id">ID ${esc(member.steam_id.slice(-6))}</em>
+            ${extra}
           </span>
         </a>`;
       const activity = data.activity as { days: string[]; rows: Array<{ steamId: string; cells: Array<{ place: number; minutes: number; kills: number } | null> }> } | null;
@@ -127,7 +160,7 @@ import Base from "../layouts/Base.astro";
           : "";
         return `
         <article class="mate${member.role === "leader" ? " lead" : member.role === "deputy" ? " deputy" : ""}" data-member="${member.steam_id}" data-label="${esc(label)}">
-          ${person(member, label)}
+          ${person(member, label, mateMeta(member))}
           ${member.steam_id === mine ? "" : `<span class="mate-actions"><button class="mate-report" type="button" data-steam="${member.steam_id}" data-name="${esc(member.persona ?? member.steam_id)}">Репорт</button>${manage}</span>`}
         </article>`;
       }).join("");

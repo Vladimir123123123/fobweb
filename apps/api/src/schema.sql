@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS squad_members (
   role varchar(20) NOT NULL,
   status varchar(20) NOT NULL,
   created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  joined_at datetime(3) NULL,
   PRIMARY KEY (squad_id, steam_id),
   CONSTRAINT members_squad FOREIGN KEY (squad_id) REFERENCES squads (id) ON DELETE CASCADE,
   CONSTRAINT members_user FOREIGN KEY (steam_id) REFERENCES users (steam_id)

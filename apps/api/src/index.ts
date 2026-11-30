@@ -1314,8 +1314,8 @@ app.post("/api/bot/clan/join", async (request, reply) => {
   await sql.begin(async (tx) => {
     await tx`DELETE FROM squad_members WHERE steam_id = ${steamId}`;
     await tx`
-      INSERT INTO squad_members (squad_id, steam_id, role, status)
-      VALUES (${squadId}, ${steamId}, 'member', 'member')
+      INSERT INTO squad_members (squad_id, steam_id, role, status, joined_at)
+      VALUES (${squadId}, ${steamId}, 'member', 'member', NOW(3))
     `;
   });
   await sql`INSERT INTO events (name, steam_id) VALUES ('bot_clan_join', ${steamId})`;
@@ -1880,8 +1880,8 @@ app.post("/api/squads", async (request, reply) => {
     INSERT INTO squads (name, tag, owner_steam_id, about, criteria) VALUES (${name}, ${tag}, ${steamId}, ${about}, ${criteria})
   `;
   await sql`
-    INSERT INTO squad_members (squad_id, steam_id, role, status)
-    VALUES (${created[0].id}, ${steamId}, 'leader', 'member')
+    INSERT INTO squad_members (squad_id, steam_id, role, status, joined_at)
+    VALUES (${created[0].id}, ${steamId}, 'leader', 'member', NOW(3))
   `;
   await sql`INSERT INTO events (name, steam_id) VALUES ('squad_create', ${steamId})`;
   return { id: created[0].id };
@@ -1961,7 +1961,7 @@ app.post("/api/squads/:id/decide", async (request, reply) => {
     const member = await sql`SELECT 1 FROM squad_members WHERE steam_id = ${target} AND status = 'member'`;
     if (member.length) return reply.code(400).send({ error: "already" });
     const updated = await sql`
-      UPDATE squad_members SET status = 'member'
+      UPDATE squad_members SET status = 'member', joined_at = NOW(3)
       WHERE squad_id = ${id} AND steam_id = ${target} AND status = 'pending' AND role <> 'leader'
     `;
     if (!updated.length) return reply.code(400).send({ error: "gone" });
@@ -2028,19 +2028,37 @@ app.get("/api/squads/:id", async (request, reply) => {
   const office = viewer && squad ? await officerOf(id, viewer) : null;
   if (!squad || (squad.status !== "approved" && squad.owner_steam_id !== viewer && !office)) return notFound(reply);
   const members = await sql`
-    SELECT m.steam_id, m.role, m.status, u.persona, u.avatar
+    SELECT m.steam_id, m.role, m.status, m.created_at, m.joined_at,
+           u.persona, u.avatar, u.last_login_at,
+           c.seen_at AS server_seen
     FROM squad_members m
     JOIN users u ON u.steam_id = m.steam_id
+    LEFT JOIN server_combat c ON c.steam_id = m.steam_id
     WHERE m.squad_id = ${id} AND (m.status = 'member' OR ${office ? 1 : 0} = 1)
     ORDER BY m.role = 'leader' DESC, m.role = 'deputy' DESC, u.persona
   `;
+  const memberCards = members.map((row) => {
+    const login = row.last_login_at ? new Date(String(row.last_login_at)).getTime() : 0;
+    const seen = row.server_seen ? new Date(String(row.server_seen)).getTime() : 0;
+    const lastMs = Math.max(login, seen);
+    const joined = row.joined_at || row.created_at;
+    return {
+      steam_id: row.steam_id,
+      role: row.role,
+      status: row.status,
+      persona: row.persona,
+      avatar: row.avatar,
+      joinedAt: joined ? new Date(String(joined)).toISOString() : "",
+      lastActiveAt: lastMs > 0 ? new Date(lastMs).toISOString() : "",
+    };
+  });
   const seatRows = viewer
     ? await sql<{ squad_id: number; status: string }[]>`
       SELECT squad_id, status FROM squad_members WHERE steam_id = ${viewer} LIMIT 1
     `
     : [];
   const activity = office
-    ? await squadActivity(members.filter((member) => member.status === "member").map((member) => String(member.steam_id)))
+    ? await squadActivity(memberCards.filter((member) => member.status === "member").map((member) => String(member.steam_id)))
     : null;
   return {
     squad: {
@@ -2048,7 +2066,7 @@ app.get("/api/squads/:id", async (request, reply) => {
       logo: squad.logo_path ? `/api/media/${squad.logo_path}` : "",
       banner: squad.banner_path ? `/api/media/${squad.banner_path}` : "",
     },
-    members,
+    members: memberCards,
     mine: Boolean(office),
     office: office ?? "",
     clan: await clanView(id, office),
