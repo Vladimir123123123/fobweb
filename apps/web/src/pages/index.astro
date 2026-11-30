@@ -306,9 +306,9 @@ const season = import.meta.env.GAME_SEASON ?? "03";
     const pullTop = async () => {
       if (!topList) return;
       try {
-        const response = await fetch("/api/ratings?sort=kills");
+        const response = await fetch("/api/ratings?sort=elo");
         if (!response.ok) throw new Error("api");
-        const data = await response.json() as { players?: Array<{ steam_id?: string; persona?: string; avatar?: string; server_kills?: number; server_deaths?: number; server_kd?: number; squad_tag?: string }> };
+        const data = await response.json() as { players?: Array<{ steam_id?: string; persona?: string; squad_tag?: string; elo_rating?: number; elo_level?: number }> };
         const rows = Array.isArray(data.players) ? data.players.slice(0, 8) : [];
         const esc = (value: string) => value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
         topList.innerHTML = rows.length
@@ -317,9 +317,12 @@ const season = import.meta.env.GAME_SEASON ?? "03";
             const name = esc(String(row.persona || id || "игрок"));
             const tag = row.squad_tag ? `<i>${esc(String(row.squad_tag))}</i>` : "";
             const who = /^\d{17}$/.test(id) ? `<a href="/p?id=${id}">${name}</a>` : name;
-            const kd = row.server_kd != null ? Number(row.server_kd) : null;
-            const kills = Number(row.server_kills) || 0;
-            return `<li><b>${i + 1}</b><span>${who}${tag}</span><em>${kills} уб.${kd != null ? ` · ${kd} K/D` : ""}</em></li>`;
+            const elo = row.elo_rating != null ? Math.round(Number(row.elo_rating)) : null;
+            const level = row.elo_level != null ? Number(row.elo_level) : null;
+            const score = elo != null
+              ? `ELO ${elo}${level != null ? ` · ур. ${level}` : ""}`
+              : "ELO —";
+            return `<li><b>${i + 1}</b><span>${who}${tag}</span><em>${score}</em></li>`;
           }).join("")}</ol>`
           : `<p class="note">Пока нет данных. Смотри <a href="/ratings">рейтинг</a>.</p>`;
       } catch {
@@ -604,7 +607,7 @@ const season = import.meta.env.GAME_SEASON ?? "03";
     setInterval(pullServer, 10000);
     setInterval(pullSide, 60000);
     setInterval(pullDiscord, 120000);
-    setInterval(pullTop, 120000);
+    setInterval(pullTop, 15000);
     setInterval(pullAds, 120000);
   </script>
 </Base>
