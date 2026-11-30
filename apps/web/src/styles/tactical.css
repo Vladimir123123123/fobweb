@@ -746,6 +746,7 @@ main > :not(.home-hero) {
 .mate::after { content: ""; order: 5; height: 6px; background: repeating-linear-gradient(90deg, var(--primary) 0 8px, #0a0a0a 8px 16px); opacity: 0.45; }
 .mate a { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 14px 14px; text-align: center; }
 .mate a > span { display: grid; justify-items: center; gap: 2px; max-width: 100%; }
+.mate-face { position: relative; display: inline-grid; place-items: center; }
 .mate img, .mate-fallback {
   width: 100px; height: 100px;
   border-radius: 12px;
@@ -754,6 +755,53 @@ main > :not(.home-hero) {
   transition: filter 0.35s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
 .mate:hover img, .mate:hover .mate-fallback, .mate:focus-within img, .mate.live img { filter: none; border-color: var(--primary); box-shadow: 0 0 24px rgba(255, 170, 0, 0.35); }
+.mate.idle img, .mate.idle .mate-fallback {
+  filter: grayscale(1) brightness(0.72);
+  border-color: rgba(160, 160, 160, 0.35);
+  box-shadow: 0 0 0 1px rgba(120, 120, 120, 0.25);
+}
+.mate.idle:hover img, .mate.idle:hover .mate-fallback, .mate.idle:focus-within img {
+  filter: grayscale(1) brightness(0.82);
+  border-color: rgba(180, 180, 180, 0.5);
+  box-shadow: 0 0 16px rgba(120, 120, 120, 0.35);
+}
+.mate-idle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c8c8c8;
+  background: #2a2a2a;
+  border: 1px solid rgba(180, 180, 180, 0.45);
+  box-shadow: 0 0 12px rgba(140, 140, 140, 0.45);
+}
+.add-mate {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.03);
+}
+.add-mate-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.add-mate-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-mate-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #101010;
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
 .mate strong { max-width: 100%; font-family: var(--font-hud); font-weight: 400; letter-spacing: 0.04em; }
 .mate-id { font-style: normal; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.16em; color: rgba(255, 255, 255, 0.4); }
 .mate-meta {

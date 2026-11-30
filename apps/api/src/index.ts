@@ -18,6 +18,7 @@ import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput } from "./shop.js";
 import {
+  addMember,
   adminGrantSlots,
   assignClanSlot,
   buyClanSlot,
@@ -32,7 +33,7 @@ import {
   vipBadgeOf,
 } from "./clan.js";
 import { squadWeekBoard, weekBoard } from "./week.js";
-import { steamLoginUrl, steamProfile, verifySteamLogin } from "./steam.js";
+import { resolveSteamRef, steamLoginUrl, steamProfile, verifySteamLogin } from "./steam.js";
 
 function trackerRequest(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) {
   return new Promise<Response>((resolve, reject) => {
@@ -1987,6 +1988,34 @@ app.post("/api/squads/:id/remove", async (request, reply) => {
   return { ok: true };
 });
 
+/** Лидер/зам: сразу в состав по SteamID64, vanity, steamcommunity или /p?id=. */
+app.post("/api/squads/:id/add", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  const id = Number((request.params as { id: string }).id);
+  const body = asObject(request.body);
+  const ref = text(body?.ref ?? body?.steamId, 200);
+  if (!steamId || !Number.isInteger(id) || !ref) return reply.code(400).send({ error: "bad_request" });
+  if (!(await officerOf(id, steamId))) return notFound(reply);
+  const target = await resolveSteamRef(ref);
+  if (!/^\d{17}$/.test(target)) return reply.code(400).send({ error: "steam" });
+  if (target === steamId) return reply.code(400).send({ error: "self" });
+  const profile = await steamProfile(target);
+  await sql`
+    INSERT INTO users (steam_id, persona, avatar, country, cis_opt_in, hide_leaderboard)
+    VALUES (${target}, ${profile.persona}, ${profile.avatar}, ${profile.country}, 1, 0)
+    ON DUPLICATE KEY UPDATE
+      persona = COALESCE(VALUES(persona), persona),
+      avatar = COALESCE(VALUES(avatar), avatar),
+      country = COALESCE(VALUES(country), country)
+  `;
+  const result = await addMember(id, steamId, target);
+  if (result.error === "forbidden") return notFound(reply);
+  if (result.error) return reply.code(400).send({ error: result.error });
+  await sql`INSERT INTO events (name, steam_id) VALUES ('squad_add', ${steamId})`;
+  const stats = await sql`SELECT 1 FROM snapshots WHERE steam_id = ${target} LIMIT 1`;
+  return { ok: true, steamId: target, inactive: !stats.length };
+});
+
 app.post("/api/squads/:id/profile", async (request, reply) => {
   const steamId = steamIdOf(request);
   const id = Number((request.params as { id: string }).id);
@@ -2030,7 +2059,8 @@ app.get("/api/squads/:id", async (request, reply) => {
   const members = await sql`
     SELECT m.steam_id, m.role, m.status, m.created_at, m.joined_at,
            u.persona, u.avatar, u.last_login_at,
-           c.seen_at AS server_seen
+           c.seen_at AS server_seen,
+           EXISTS(SELECT 1 FROM snapshots s WHERE s.steam_id = m.steam_id LIMIT 1) AS has_stats
     FROM squad_members m
     JOIN users u ON u.steam_id = m.steam_id
     LEFT JOIN server_combat c ON c.steam_id = m.steam_id
@@ -2042,6 +2072,7 @@ app.get("/api/squads/:id", async (request, reply) => {
     const seen = row.server_seen ? new Date(String(row.server_seen)).getTime() : 0;
     const lastMs = Math.max(login, seen);
     const joined = row.joined_at || row.created_at;
+    const hasStats = Boolean(Number(row.has_stats) || row.has_stats === true || row.has_stats === "1");
     return {
       steam_id: row.steam_id,
       role: row.role,
@@ -2050,6 +2081,7 @@ app.get("/api/squads/:id", async (request, reply) => {
       avatar: row.avatar,
       joinedAt: joined ? new Date(String(joined)).toISOString() : "",
       lastActiveAt: lastMs > 0 ? new Date(lastMs).toISOString() : "",
+      inactive: !hasStats,
     };
   });
   const seatRows = viewer

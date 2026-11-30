@@ -102,3 +102,51 @@ export async function steamProfiles(steamIds: string[]) {
 export function cisByCountry(country: string | null) {
   return Boolean(country && CIS.has(country.toUpperCase()));
 }
+
+/** SteamID64, steamcommunity /profiles|/id, или ссылка сайта /p?id=. */
+export function parseSteamRef(raw: string) {
+  const value = String(raw || "").trim();
+  if (!value) return { steamId: "", vanity: "" };
+  if (/^\d{17}$/.test(value)) return { steamId: value, vanity: "" };
+  const fromQuery = value.match(/[?&]id=(\d{17})\b/i)?.[1];
+  if (fromQuery) return { steamId: fromQuery, vanity: "" };
+  try {
+    const href = /^https?:\/\//i.test(value) ? value : `https://${value.replace(/^\/+/, "")}`;
+    const url = new URL(href);
+    const profile = url.pathname.match(/\/profiles\/(\d{17})\b/i)?.[1];
+    if (profile) return { steamId: profile, vanity: "" };
+    const vanity = url.pathname.match(/\/id\/([A-Za-z0-9_-]{2,64})\/?/i)?.[1];
+    if (vanity) return { steamId: "", vanity };
+    if (/fob-wd\.ru$/i.test(url.hostname) || /localhost$/i.test(url.hostname)) {
+      const siteId = url.searchParams.get("id");
+      if (siteId && /^\d{17}$/.test(siteId)) return { steamId: siteId, vanity: "" };
+    }
+  } catch {
+    // не URL — ниже ещё раз проверим голый vanity
+  }
+  if (/^[A-Za-z0-9_-]{2,64}$/.test(value) && !/^\d+$/.test(value)) return { steamId: "", vanity: value };
+  return { steamId: "", vanity: "" };
+}
+
+async function resolveVanity(vanity: string) {
+  if (!config.steamKey || !vanity) return "";
+  try {
+    const url = new URL("https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/");
+    url.searchParams.set("key", config.steamKey);
+    url.searchParams.set("vanityurl", vanity);
+    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) return "";
+    const payload = (await response.json()) as { response?: { success?: number; steamid?: string } };
+    const steamId = String(payload.response?.steamid || "");
+    return payload.response?.success === 1 && /^\d{17}$/.test(steamId) ? steamId : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function resolveSteamRef(raw: string) {
+  const parsed = parseSteamRef(raw);
+  if (parsed.steamId) return parsed.steamId;
+  if (parsed.vanity) return resolveVanity(parsed.vanity);
+  return "";
+}

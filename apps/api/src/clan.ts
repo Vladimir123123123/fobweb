@@ -177,6 +177,38 @@ export async function adminGrantSlots(squadId: number, count: number, days: numb
   return { error: "" as const, until: until.toISOString(), count, days };
 }
 
+export async function memberHasStats(steamId: string, db: Sql = sql) {
+  const rows = await db`SELECT 1 FROM snapshots WHERE steam_id = ${steamId} LIMIT 1`;
+  return rows.length > 0;
+}
+
+export async function addMember(squadId: number, actor: string, target: string) {
+  const office = await officerOf(squadId, actor);
+  if (!office) return { error: "forbidden" as const };
+  if (!/^\d{17}$/.test(target) || target === actor) return { error: "bad_request" as const };
+  return sql.begin(async (tx) => {
+    const squad = await tx<Array<{ status: string }>>`
+      SELECT status FROM squads WHERE id = ${squadId} FOR UPDATE
+    `;
+    if (!squad.length || squad[0].status !== "approved") return { error: "gone" as const };
+    const seat = await tx<Array<{ squad_id: number; status: string; role: string }>>`
+      SELECT squad_id, status, role FROM squad_members WHERE steam_id = ${target} FOR UPDATE
+    `;
+    if (seat.some((row) => row.status === "member" && Number(row.squad_id) === squadId)) {
+      return { error: "already" as const };
+    }
+    if (seat.some((row) => row.status === "member" && Number(row.squad_id) !== squadId)) {
+      return { error: "elsewhere" as const };
+    }
+    await tx`DELETE FROM squad_members WHERE steam_id = ${target}`;
+    await tx`
+      INSERT INTO squad_members (squad_id, steam_id, role, status, joined_at)
+      VALUES (${squadId}, ${target}, 'member', 'member', NOW(3))
+    `;
+    return { error: "" as const };
+  });
+}
+
 export async function assignClanSlot(squadId: number, actor: string, slotId: number, target: string) {
   const office = await officerOf(squadId, actor);
   if (!office) return { error: "forbidden" as const };
@@ -198,6 +230,7 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
       FOR UPDATE
     `;
     if (!members.length) return { error: "gone" as const };
+    if (!(await memberHasStats(target, tx))) return { error: "inactive" as const };
     const held = await tx<Array<{ id: number }>>`
       SELECT id FROM squad_slots
       WHERE squad_id = ${squadId} AND holder_steam = ${target} AND until_at > NOW(3)
