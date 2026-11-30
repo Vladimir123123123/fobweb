@@ -1147,10 +1147,10 @@ main > :not(.home-hero) {
 }
 
 .ad-feed {
-  margin: 8px 0 18px;
-  padding: 18px 18px 16px;
-  border: 1px solid rgba(255, 215, 0, 0.18);
-  background: linear-gradient(180deg, rgba(255, 193, 7, 0.04), rgba(255, 255, 255, 0.02));
+  margin: 4px 0 20px;
+  padding: 16px 16px 14px;
+  border: 1px solid rgba(255, 215, 0, 0.22);
+  background: linear-gradient(180deg, rgba(255, 193, 7, 0.05), rgba(255, 255, 255, 0.02));
 }
 .ad-feed-head {
   display: flex;
@@ -1158,39 +1158,34 @@ main > :not(.home-hero) {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .ad-feed-head h2 {
   margin: 4px 0 0;
   font-size: 22px;
   letter-spacing: 0.06em;
 }
-.ad-rail { overflow: hidden; }
+.ad-rail { overflow: hidden; min-height: 132px; }
 .ad-track {
-  display: flex;
-  gap: 14px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 193, 7, 0.35) transparent;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
 }
 .ad-card {
   position: relative;
-  flex: 0 0 min(300px, 78vw);
-  scroll-snap-align: start;
   display: grid;
   align-content: end;
-  min-height: 112px;
+  min-height: 140px;
   border-radius: 12px;
   overflow: hidden;
   text-decoration: none;
   color: #fff;
-  border: 1px solid rgba(255, 215, 0, 0.3);
+  border: 1px solid rgba(255, 215, 0, 0.35);
   background: #101010;
   transform: translateZ(0);
   transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
 }
+.ad-track.solo .ad-card { min-height: 160px; }
 .ad-card > img, .ad-fallback {
   position: absolute;
   inset: 0;

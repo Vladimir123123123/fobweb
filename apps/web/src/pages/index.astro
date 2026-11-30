@@ -28,8 +28,16 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       </div>
       <button class="btn-primary small" type="button" id="place-banner">Разместить баннер · 600 очков / 7 дн.</button>
     </div>
-    <div class="ad-rail" id="ad-rail"><p class="note">Лента пока пустая — будь первым.</p></div>
+    <div class="ad-rail" id="ad-rail"><p class="note">Загрузка ленты…</p></div>
   </section>
+  <script is:inline>
+    fetch("/api/squad-ads").then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+      if (data) {
+        window.__squadAds = data;
+        window.dispatchEvent(new Event("squad-ads-ready"));
+      }
+    }).catch(function () {});
+  </script>
   <dialog class="promo-modal" id="promo-modal">
     <form method="dialog" class="promo-sheet" id="promo-form">
       <header>
@@ -441,15 +449,16 @@ const season = import.meta.env.GAME_SEASON ?? "03";
     const promoFile = document.querySelector<HTMLInputElement>("#promo-file");
     type DeskSquad = { id: number; name: string; tag: string; coins: number; banner: string; promoUntil: string; promoRemain: string };
     let desk: { price: number; days: number; squads: DeskSquad[] } | null = null;
-    let adTimer = 0;
     const fileToDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ""));
       reader.onerror = () => reject(new Error("read"));
       reader.readAsDataURL(file);
     });
-    const paintAds = (ads: Array<{ id: number; name: string; tag: string; logo: string; image: string; href: string; closed?: boolean }>) => {
+    type AdCard = { id: number; name: string; tag: string; logo: string; image: string; href: string; closed?: boolean };
+    const paintAds = (ads: AdCard[], price?: number) => {
       if (!adRail) return;
+      if (placeBanner && price) placeBanner.textContent = `Разместить баннер · ${price} очков / 7 дн.`;
       if (!ads.length) {
         adRail.innerHTML = `<p class="note">Лента пока пустая — размести баннер за 600 очков / неделю.</p>`;
         return;
@@ -457,24 +466,14 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       const cards = ads.map((ad) => `
         <a class="ad-card" href="${escSide(ad.href)}" data-ad="${ad.id}">
           <span class="ad-tag">PROMOTED</span>
-          ${ad.image ? `<img src="${escSide(ad.image)}" alt="" loading="lazy" />` : `<span class="ad-fallback"></span>`}
+          ${ad.image ? `<img src="${escSide(ad.image)}" alt="" />` : `<span class="ad-fallback"></span>`}
           <span class="ad-meta">
             ${ad.logo ? `<img class="ad-logo" src="${escSide(ad.logo)}" alt="" />` : ""}
             <strong>[${escSide(ad.tag)}] ${escSide(ad.name)}</strong>
             <em>${ad.closed ? "набор закрыт" : "Recruiting"}</em>
           </span>
         </a>`).join("");
-      adRail.innerHTML = `<div class="ad-track">${cards}${ads.length > 3 ? cards : ""}</div>`;
-      const track = adRail.querySelector<HTMLElement>(".ad-track");
-      if (track && ads.length > 3 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        window.clearInterval(adTimer);
-        adTimer = window.setInterval(() => {
-          const step = track.querySelector(".ad-card")?.getBoundingClientRect().width || 280;
-          const gap = 14;
-          if (track.scrollLeft + track.clientWidth >= track.scrollWidth - 4) track.scrollTo({ left: 0, behavior: "auto" });
-          else track.scrollBy({ left: step + gap, behavior: "smooth" });
-        }, 4200);
-      }
+      adRail.innerHTML = `<div class="ad-track${ads.length === 1 ? " solo" : ""}">${cards}</div>`;
       adRail.querySelectorAll<HTMLAnchorElement>("[data-ad]").forEach((link) => {
         link.addEventListener("click", () => {
           void fetch("/api/events", {
@@ -485,17 +484,27 @@ const season = import.meta.env.GAME_SEASON ?? "03";
         });
       });
     };
+    const applyAdsPayload = (data: { ads?: AdCard[]; price?: number } | null | undefined) => {
+      if (!data) return false;
+      paintAds(Array.isArray(data.ads) ? data.ads : [], data.price);
+      return true;
+    };
     const pullAds = async () => {
+      const early = (window as Window & { __squadAds?: { ads?: AdCard[]; price?: number } }).__squadAds;
+      if (applyAdsPayload(early)) return;
       try {
         const response = await fetch("/api/squad-ads");
         if (!response.ok) return;
-        const data = await response.json() as { ads?: unknown[]; price?: number };
-        paintAds(Array.isArray(data.ads) ? data.ads as Parameters<typeof paintAds>[0] : []);
-        if (placeBanner && data.price) placeBanner.textContent = `Разместить баннер · ${data.price} очков / 7 дн.`;
+        applyAdsPayload(await response.json());
       } catch {
-        // лента остаётся пустой подписью
+        if (adRail && /Загрузка/.test(adRail.textContent || "")) {
+          adRail.innerHTML = `<p class="note">Лента пока пустая — размести баннер за 600 очков / неделю.</p>`;
+        }
       }
     };
+    window.addEventListener("squad-ads-ready", () => {
+      applyAdsPayload((window as Window & { __squadAds?: { ads?: AdCard[]; price?: number } }).__squadAds);
+    });
     const syncPromoForm = () => {
       if (!desk || !promoSquad || !promoWallet || !promoBuy || !promoHint) return;
       const picked = desk.squads.find((row) => String(row.id) === promoSquad.value);
