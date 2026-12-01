@@ -2,7 +2,7 @@
 import Base from "../layouts/Base.astro";
 const season = import.meta.env.GAME_SEASON ?? "03";
 ---
-<Base title="FOB — сервер WARDOGS СНГ, 50 на 50" description="Сервер FOB #1 для WARDOGS: 50 на 50, RU/EU, без снайперов и DMR. Рейтинг игроков и сквады.">
+<Base title="FOB — сервер WARDOGS СНГ, 50 на 50" description="Сервер FOB #1 Phase 2: 50 на 50, RU/EU, без снайперов/DMR, без SPH-2/Havoc. Танки и MGL можно. Рейтинг и сквады.">
   <div class="home-hero">
   <section class="stage">
     <img class="stage-photo" id="battle-map" src="/brand/maps/ozeti.webp" alt="" />
@@ -10,14 +10,14 @@ const season = import.meta.env.GAME_SEASON ?? "03";
   </section>
     <div class="stage-copy">
       <img class="stage-op" src="/brand/operators/valk.webp" alt="" width="340" height="470" decoding="async" />
-      <p class="eyebrow">FOB · сезон {season} · Infantry 50/50</p>
+      <p class="eyebrow">FOB · сезон {season} · Phase 2 · 50/50</p>
       <h1>WARDOGS</h1>
       <p class="stage-kicker">Tactical All Out Warfare</p>
       <div class="row hero-cta">
         <a class="btn-primary home-join" href="/join?go=1">Зайти на сервер</a>
         <a class="btn-ghost" href="/squads">Найти своих</a>
       </div>
-      <p class="stage-line">RU/EU · без снайперов и DMR · рейтинг сезона и сквады</p>
+      <p class="stage-line">RU/EU · Phase 2 · без sniper/DMR · без SPH-2/Havoc · рейтинг и сквады</p>
     </div>
   </div>
   <section class="ad-feed glass-card" id="ad-feed" aria-label="Реклама сквадов">
