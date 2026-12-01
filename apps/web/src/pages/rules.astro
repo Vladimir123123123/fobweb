@@ -1,71 +1,124 @@
 ---
 import Base from "../layouts/Base.astro";
 ---
-<Base title="Правила сервера — FOB WARDOGS" description="Правила игрового сервера FOB #1: запреты, техника, оружие, наказания и очки за бой.">
-  <article class="legal">
-    <p class="eyebrow">FOB #1 · правила сервера</p>
+<Base title="Правила сервера — FOB WARDOGS" description="FOB #1 Phase 2: без снайперок и DMR, без SPH-2 и Havoc. Танки и MGL разрешены. Как в MOTD.">
+  <article class="legal rules-page">
+    <p class="eyebrow">FOB #1 · Phase 2 · Restricted Combat 50/50</p>
     <h1>Правила сервера</h1>
-    <p class="lead">Welcome to FOB #1. Играйте в команде. Чат — на английском. Без читов, расизма и оскорблений.</p>
+    <p class="lead">
+      Как в MOTD на сервере. Без читов и расизма. Чат — <b class="hi">English</b>. Играйте в команде.
+      Гранаты и MGL <b class="hi">можно</b>. Запрещены снайперки / DMR, САУ SPH-2 и ударный Havoc.
+    </p>
 
-    <h2>Очки за бой</h2>
-    <ul>
-      <li>Убийство: <b>+0.2</b> очка. Каждый следующий килл без смерти — награда ×1.1 (стрик +10%).</li>
-      <li>Хедшот: дополнительно <b>+0.5</b>.</li>
-      <li>Смерть: <b>−0.7</b>, тоже с множителем стрика +10%.</li>
-      <li>Тимкилл (TK): <b>−10</b> очков. TK запрещён правилами.</li>
-    </ul>
-    <p>Очки копятся в кошельке сообщества на <a href="/quests">квестах</a> (вместе с сидом и наградами).</p>
+    <details class="rule-acc" open>
+      <summary>Запрещено</summary>
+      <h3>Оружие</h3>
+      <ul>
+        <li>Снайперки (Snipers)</li>
+        <li>Marksman / DMR</li>
+      </ul>
+      <h3>Техника</h3>
+      <ul>
+        <li>САУ <b class="hi">SPH-2</b> (артиллерия)</li>
+        <li>Ударный вертолёт <b class="hi">Havoc</b></li>
+        <li>Миниганы на <b class="hi">AH-6</b> / <b class="hi">Lakota</b></li>
+      </ul>
+    </details>
 
-    <h2>⛔ Запрещено</h2>
-    <h3>Оружие</h3>
-    <p>Снайперки, марксманы (DMR), MGL-40. Snipers, Marksman Rifles, MGL-40.</p>
-    <h3>Техника</h3>
-    <p>Танки (L2A6, T-72B3), Havoc, Flakpanzer / Gepard, САУ SPH-2. Без миниганов на AH-6 и Lakota.</p>
-    <h3>Поведение</h3>
-    <ul>
-      <li>Читы, расизм, оскорбления игроков.</li>
-      <li>Тимкилл (TK).</li>
-      <li>Спаун / стоять на CZ (контрольная зона) — запрещено.</li>
-      <li>ДРГ разрешена только на территории CZ.</li>
-      <li>Спотинг вне CZ запрещён (спот только на CZ).</li>
-      <li>Лутать своих без разрешения нельзя. Разрешены только медикаменты, гранаты и дымы.</li>
-      <li>Ложные доносы.</li>
-    </ul>
+    <details class="rule-acc" open>
+      <summary>Разрешено</summary>
+      <h3>Оружие</h3>
+      <ul>
+        <li>Автоматы, ПП, пулемёты, дробовики</li>
+        <li>Миномёты <b class="hi">L81</b></li>
+        <li><b class="hi">MGL-40</b></li>
+        <li>Гранаты, C4, мины</li>
+      </ul>
+      <h3>Техника</h3>
+      <ul>
+        <li>Танки: <b class="hi">L2A6</b>, <b class="hi">T-72B3</b></li>
+        <li>Зенитки: <b class="hi">Gepard</b> / Flakpanzer</li>
+        <li>Транспорт: <b class="hi">Lakota</b>, <b class="hi">Littlebird</b> (без миниганов)</li>
+        <li><b class="hi">Humvee</b>, <b class="hi">Ural</b>, БТР <b class="hi">M113</b></li>
+      </ul>
+    </details>
 
-    <h2>✅ Разрешено</h2>
-    <h3>Оружие</h3>
-    <p>Автоматы, ПП, пулемёты, дробовики, миномёты (L81), C4, мины.</p>
-    <h3>Техника</h3>
-    <p>Транспортные вертолёты (Lakota, Littlebird), Humvee, Ural, БТР (M113).</p>
+    <details class="rule-acc">
+      <summary>Страйки (killfeed)</summary>
+      <ul>
+        <li>Убийство <b class="hi">запрещённым</b> оружием / техникой = 1 страйк.</li>
+        <li>Мультикилл одной атакой = <b class="hi">1 страйк</b>, не по числу жертв.</li>
+        <li>Гранаты разрешены — кидать по врагам можно.</li>
+      </ul>
+    </details>
 
-    <h2>Жалобы и доказательства</h2>
-    <p>Чтобы доказать нарушение — скрин или откат в <a href="https://discord.gg/fob">тикете Discord</a>. Без доказательства жалоба не разбирается. За ложный донос — бан.</p>
+    <details class="rule-acc">
+      <summary>Очки за бой (сайт)</summary>
+      <ul>
+        <li>Убийство: <b class="hi">+0.2</b> · стрик без смерти +10%</li>
+        <li>Хедшот: <b class="hi">+0.5</b></li>
+        <li>Смерть: <b class="hi">−0.7</b></li>
+        <li>Тимкилл: <b class="hi">−10</b></li>
+      </ul>
+      <p>Кошелёк на <a href="/quests">квестах</a>.</p>
+    </details>
 
-    <h2>Наказания</h2>
-    <p>Ступени растут при повторе. Модерация может ускорить ступень при злостном нарушении.</p>
-    <table>
-      <thead>
-        <tr><th>Нарушение</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr>
-      </thead>
-      <tbody>
-        <tr><td>Оскорбления / токсик</td><td>варн</td><td>мут 1 ч</td><td>мут 24 ч</td><td>бан 3–7 д / перм</td></tr>
-        <tr><td>Запрет оружия / техники</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
-        <tr><td>Тимкилл</td><td>варн</td><td>кик</td><td>бан 1 д</td><td>бан 7 д / перм</td></tr>
-        <tr><td>Спаун на CZ / ДРГ или спотинг вне CZ</td><td>варн</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td></tr>
-        <tr><td>Лут своих (не мед/гранаты/дым)</td><td>варн</td><td>кик</td><td>бан 3 д</td><td>бан 7 д</td></tr>
-        <tr><td>Ложный донос</td><td>бан 7 д</td><td>перм</td><td>—</td><td>—</td></tr>
-        <tr><td>Читы / расизм</td><td>перм</td><td>—</td><td>—</td><td>—</td></tr>
-      </tbody>
-    </table>
+    <details class="rule-acc">
+      <summary>Жалобы · наказания</summary>
+      <ul>
+        <li>Жалоба — скрин/откат в <a href="https://discord.gg/fob">тикете</a>. Ложный донос = бан.</li>
+      </ul>
+      <table>
+        <thead>
+          <tr><th>Нарушение</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Снайпер / DMR</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
+          <tr><td>SPH-2 / Havoc / миниган</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
+          <tr><td>Оскорбления / токсик</td><td>варн</td><td>мут 1 ч</td><td>мут 24 ч</td><td>бан 3–7 д</td></tr>
+          <tr><td>Ложный донос</td><td>бан 7 д</td><td>перм</td><td>—</td><td>—</td></tr>
+          <tr><td>Читы / расизм</td><td>перм</td><td>—</td><td>—</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </details>
 
-    <p>Полный устав Discord — в канале правил. Вопросы — <a href="https://discord.gg/fob">discord.gg/fob</a>.</p>
+    <p class="rules-foot"><a href="https://discord.gg/fob">discord.gg/fob</a> · Good luck, soldier!</p>
   </article>
 </Base>
 
 <style>
-  .legal table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: 0.92rem; }
-  .legal th, .legal td { border: 1px solid rgba(255,255,255,0.12); padding: 0.45rem 0.55rem; text-align: left; vertical-align: top; }
-  .legal th { color: var(--accent, #ffb703); font-weight: 600; }
-  .legal ul { padding-left: 1.2rem; }
-  .legal li { margin: 0.35rem 0; }
+  .rules-page .lead { max-width: 62ch; color: #a1a1aa; font-size: 15px; line-height: 1.55; }
+  .rule-acc {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    margin: 12px 0;
+    overflow: hidden;
+  }
+  .rule-acc summary {
+    cursor: pointer;
+    list-style: none;
+    padding: 16px 18px;
+    font-family: var(--font-hud, Russo One, sans-serif);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    font-size: 14px;
+    color: #fff;
+  }
+  .rule-acc summary::-webkit-details-marker { display: none; }
+  .rule-acc summary::after {
+    content: "+";
+    float: right;
+    color: #ffc107;
+  }
+  .rule-acc[open] summary::after { content: "−"; }
+  .rule-acc > :not(summary) { padding: 0 18px 16px; color: #a1a1aa; font-size: 14px; line-height: 1.5; }
+  .rule-acc h3 { color: #fff; font-size: 13px; margin: 12px 0 6px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .rule-acc ul { padding-left: 1.15rem; margin: 0.4rem 0; }
+  .rule-acc li { margin: 0.35rem 0; }
+  .hi { color: #ffc107; font-weight: 600; }
+  .rules-foot { margin-top: 1.5rem; color: #a1a1aa; font-size: 14px; }
+  .rules-page table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
+  .rules-page th, .rules-page td { border: 1px solid rgba(255,255,255,0.1); padding: 0.45rem 0.55rem; text-align: left; }
+  .rules-page th { color: #ffc107; }
 </style>
