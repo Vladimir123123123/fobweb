@@ -199,6 +199,7 @@ export async function migrate() {
   // Топ по умолчанию: все в рейтинге, пока сами/админ не скроют.
   await sql.unsafe("ALTER TABLE users MODIFY cis_opt_in tinyint(1) NOT NULL DEFAULT 1");
   await sql.unsafe("ALTER TABLE community MODIFY coins decimal(12,2) NOT NULL DEFAULT 0");
+  await sql.unsafe("ALTER TABLE community MODIFY xp decimal(12,2) NOT NULL DEFAULT 0");
   await sql.unsafe(`
     CREATE TABLE IF NOT EXISTS kill_streaks (
       steam_id varchar(20) NOT NULL PRIMARY KEY,
