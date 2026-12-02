@@ -1,0 +1,1 @@
+import{_ as t}from"./preload-helper.BlTxHScW.js";import"./site.D51cgnGX.js";const e=()=>{t(()=>import("./backdrop.oW7gj0gJ.js"),[])};"requestIdleCallback"in window?requestIdleCallback(()=>e(),{timeout:1500}):setTimeout(e,250);

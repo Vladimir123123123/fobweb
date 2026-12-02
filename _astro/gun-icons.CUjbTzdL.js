@@ -1,0 +1,1 @@
+import{c as a}from"./catalog.CL29fXZF.js";const e={};for(const o of[...a.weapons,...a.sidearms])o.name&&o.icon&&/^[a-z0-9_]+\.webp$/.test(o.icon)&&(e[o.name.toLowerCase()]=o.icon);export{e as default};
