@@ -152,7 +152,7 @@ import Base from "../layouts/Base.astro";
     }
     const kind = button.dataset.kind || "";
     paintShop(await response.json());
-    shopNote.textContent = kind === "note" ? "Покупка записана." : "Покупка прошла. Роль Спонсор появится в Discord в течение минуты.";
+    shopNote.textContent = kind === "note" ? "Покупка записана." : kind === "vip" ? "Покупка прошла. Роль Ветеран появится в Discord в течение минуты." : "Покупка прошла. Роль Спонсор появится в Discord в течение минуты.";
     load();
   });
   const questErrors: Record<string, string> = {

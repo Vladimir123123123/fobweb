@@ -17,7 +17,7 @@ import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
 import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord } from "./discord-activity.js";
-import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput } from "./shop.js";
+import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput, shopVipBuyers } from "./shop.js";
 import {
   addMember,
   adminGrantSlots,
@@ -2554,6 +2554,11 @@ app.delete("/api/admin/shop/:id", async (request, reply) => {
 app.get("/api/bot/shop-grants", async (request, reply) => {
   if (!botAuthorized(request)) return notFound(reply);
   return { grants: await pendingGrants() };
+});
+
+app.get("/api/bot/shop-vip-buyers", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  return { discordIds: await shopVipBuyers() };
 });
 
 app.post("/api/bot/shop-grants/ack", async (request, reply) => {

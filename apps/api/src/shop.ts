@@ -51,11 +51,16 @@ export async function ensureShop() {
         body = ${"Один слот на 30 дней из казны. За рубли в Discord: 300 ₽/слот, первая покупка от 10, докупка от 1. Лидер или зам выдаёт носителя; смена через 24 часа."}
     WHERE kind = 'clanvip'
   `;
+  await sql`
+    UPDATE shop_products
+    SET body = ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}
+    WHERE kind = 'vip'
+  `;
   const rows = await sql<Array<{ n: number }>>`SELECT CAST(COUNT(*) AS SIGNED) AS n FROM shop_products`;
   if (Number(rows[0]?.n)) return;
   await sql`
     INSERT INTO shop_products (title, body, price, kind, days, hidden, sort_order) VALUES
-    (${"VIP на 30 дней"}, ${"Роль Спонсор в Discord на 30 дней. За 500 ₽ в тикете это быстрее, чем копить."}, 2400, ${"vip"}, 30, 0, 1),
+    (${"VIP на 30 дней"}, ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}, 2400, ${"vip"}, 30, 0, 1),
     (${"Клановый слот на 30 дней"}, ${"Один слот на 30 дней из казны. За рубли в Discord: 300 ₽/слот, первая покупка от 10, докупка от 1."}, 4800, ${"clanvip"}, 30, 0, 2)
   `;
 }
@@ -298,4 +303,14 @@ export async function finishGrant(id: number) {
     UPDATE shop_grants SET status = 'done' WHERE id = ${id} AND status = 'pending'
   `;
   return Boolean(updated[0]?.affected);
+}
+
+/** Discord ID покупателей личного VIP за очки (для роли Ветеран, не Спонсор). */
+export async function shopVipBuyers() {
+  const rows = await sql<Array<{ discord_id: string }>>`
+    SELECT DISTINCT discord_id
+    FROM shop_grants
+    WHERE kind = 'vip' AND status = 'done' AND created_at >= NOW() - INTERVAL 90 DAY
+  `;
+  return rows.map((row) => String(row.discord_id || "")).filter((id) => /^\d+$/.test(id));
 }
