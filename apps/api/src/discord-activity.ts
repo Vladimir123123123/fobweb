@@ -90,3 +90,70 @@ export async function communityByDiscord(discordId: string) {
     ...communityRank(xp),
   };
 }
+
+export type BackfillAward = {
+  discordId: string;
+  coins: number;
+  xp: number;
+  messages?: number;
+  voiceMinutes?: number;
+};
+
+/** Разовая выдача за прошлую Discord-активность. key — идемпотентность (feed_keys). */
+export async function backfillDiscordActivity(key: string, awards: BackfillAward[], force = false) {
+  const mark = String(key || "").trim().slice(0, 80);
+  if (!mark) return { ok: false as const, error: "bad_key" as const };
+  if (!force) {
+    const inserted = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES (${mark}, '1')`;
+    if (!inserted.length) return { ok: false as const, error: "already_done" as const, key: mark };
+  } else {
+    await sql`INSERT INTO feed_keys (name, value) VALUES (${mark}, '1') ON DUPLICATE KEY UPDATE value = '1'`;
+  }
+
+  const results: Array<Record<string, unknown>> = [];
+  let granted = 0;
+  let skipped = 0;
+  let coinsTotal = 0;
+  let xpTotal = 0;
+
+  for (const row of awards.slice(0, 2000)) {
+    const discordId = String(row.discordId || "").trim();
+    const coins = round2(Number(row.coins) || 0);
+    const xp = round2(Number(row.xp) || 0);
+    if (!/^\d{5,32}$/.test(discordId) || (coins <= 0 && xp <= 0)) {
+      skipped += 1;
+      continue;
+    }
+    const steamId = await steamByDiscord(discordId);
+    if (!steamId) {
+      skipped += 1;
+      results.push({ discordId, ok: false, reason: "no_link" });
+      continue;
+    }
+    await creditCommunity(steamId, xp, coins);
+    granted += 1;
+    coinsTotal = round2(coinsTotal + coins);
+    xpTotal = round2(xpTotal + xp);
+    const wallet = await sql<Array<{ xp: number; coins: number }>>`
+      SELECT xp, coins FROM community WHERE steam_id = ${steamId}
+    `;
+    results.push({
+      discordId,
+      steamId,
+      ok: true,
+      awarded: { coins, xp, messages: Number(row.messages) || 0, voiceMinutes: Number(row.voiceMinutes) || 0 },
+      ...communityRank(Number(wallet[0]?.xp) || 0),
+      coins: round2(Number(wallet[0]?.coins) || 0),
+    });
+  }
+
+  return {
+    ok: true as const,
+    key: mark,
+    granted,
+    skipped,
+    coinsTotal,
+    xpTotal,
+    results,
+  };
+}

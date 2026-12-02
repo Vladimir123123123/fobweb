@@ -16,7 +16,7 @@ import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivi
 import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
-import { applyDiscordActivity, applyDiscordActivityBatch, communityByDiscord } from "./discord-activity.js";
+import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord } from "./discord-activity.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput } from "./shop.js";
 import {
   addMember,
@@ -2420,6 +2420,30 @@ app.get("/api/bot/community", async (request, reply) => {
   const found = await communityByDiscord(discordId);
   if (!found) return reply.code(404).send({ error: "no_link" });
   return found;
+});
+
+app.post("/api/bot/discord-activity/backfill", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = asObject(request.body);
+  const key = text(body?.key, 80) || "discord-activity-backfill-v1";
+  const force = Boolean(body?.force);
+  const raw = body?.awards;
+  if (!Array.isArray(raw) || !raw.length) return reply.code(400).send({ error: "bad_request" });
+  const awards = raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const discordId = text(row.discordId, 24);
+    if (!/^\d{5,32}$/.test(discordId)) return [];
+    return [{
+      discordId,
+      coins: Number(row.coins) || 0,
+      xp: Number(row.xp) || 0,
+      messages: Number(row.messages) || 0,
+      voiceMinutes: Number(row.voiceMinutes) || 0,
+    }];
+  });
+  if (!awards.length) return reply.code(400).send({ error: "bad_request" });
+  return backfillDiscordActivity(key, awards, force);
 });
 
 app.get("/api/bot/quests", async (request, reply) => {
