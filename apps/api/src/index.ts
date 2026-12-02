@@ -17,6 +17,7 @@ import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
 import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord } from "./discord-activity.js";
+import { clearDiscordLink, confirmDiscordLink, denyDiscordLink, discordLinkState, failDiscordLink, markDiscordDm, pendingDiscordLinks, startDiscordLink } from "./discord-link.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput, shopVipBuyers } from "./shop.js";
 import {
   addMember,
@@ -44,6 +45,7 @@ import {
   PROMO_PRICE,
 } from "./promo.js";
 import { resolveSteamRef, steamLoginUrl, steamProfile, verifySteamLogin } from "./steam.js";
+import { createSwr } from "./swr.js";
 
 function trackerRequest(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) {
   return new Promise<Response>((resolve, reject) => {
@@ -96,6 +98,16 @@ const SORTS: Record<string, string> = {
 const PUBLIC_EVENTS = new Set(["page_view", "discord_click", "share_build", "squad_banner_click", "search_land"]);
 const PROFILE_ACCENTS = new Set(["orange", "gold", "blue", "red", "green"]);
 const hits = new Map<string, { n: number; at: number }>();
+const boardCache = createSwr<Array<Record<string, unknown>>>(20_000, 70_000, 32);
+const playerCache = createSwr<Record<string, unknown> | null>(15_000, 45_000, 80);
+const HISTORY_PAGE = 25;
+const RATINGS_CAP = 200;
+
+function forgetPublicStats(steamId?: string) {
+  boardCache.clear();
+  if (steamId) playerCache.delete(steamId);
+  else playerCache.clear();
+}
 
 function steamIdOf(request: FastifyRequest) {
   return readSession(request)?.steamId ?? null;
@@ -1020,10 +1032,18 @@ app.get("/auth/discord/callback", async (request, reply) => {
     headers: { authorization: `Bearer ${token.access_token}` },
   });
   if (!userResponse.ok) return notFound(reply);
-  const discord = (await userResponse.json()) as { id?: string; username?: string };
-  if (!discord.id) return notFound(reply);
-  await sql`UPDATE users SET discord_id = ${discord.id}, discord_name = ${discord.username ?? null} WHERE steam_id = ${steamId}`;
-  return reply.redirect(`${config.siteOrigin}/p?id=${steamId}`);
+  const discord = (await userResponse.json()) as { id?: string | number; username?: string };
+  // id всегда строкой: JS Number теряет цифры у snowflake > 2^53-1
+  const discordId = String(discord.id ?? "").trim();
+  if (!/^\d{17,20}$/.test(discordId)) return notFound(reply);
+  const taken = await sql<Array<{ steam_id: string }>>`
+    SELECT steam_id FROM users WHERE discord_id = ${discordId} AND steam_id <> ${steamId} LIMIT 1
+  `;
+  if (taken.length) return reply.redirect(`${config.siteOrigin}/p?id=${steamId}&discord=taken`);
+  await sql`UPDATE users SET discord_id = ${discordId}, discord_name = ${discord.username ?? null} WHERE steam_id = ${steamId}`;
+  await sql`DELETE FROM discord_link_requests WHERE steam_id = ${steamId} OR discord_id = ${discordId}`;
+  forgetPublicStats(steamId);
+  return reply.redirect(`${config.siteOrigin}/p?id=${steamId}&discord=ok`);
 });
 
 app.get("/api/me", async (request) => {
@@ -1038,14 +1058,34 @@ app.get("/api/me", async (request) => {
   `;
   const admin = await isAdmin(steamId);
   const linkedDiscord = Boolean(rows[0]?.discord_id);
+  const discordRequest = await discordLinkState(steamId);
   return {
     user: rows[0] ?? null,
     admin,
     adminPath: admin ? `/g/${config.adminPath}` : "",
     discordLink: Boolean(config.discordId && config.discordSecret),
     discordLinked: linkedDiscord,
+    discordRequest,
     careerConnect: Boolean(config.trackerKey && config.trackerClientId),
   };
+});
+
+app.post("/api/me/discord", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  const discordId = text(asObject(request.body)?.discordId, 32);
+  const result = await startDiscordLink(steamId, discordId);
+  if (result.status === "bad") return reply.code(400).send({ error: "bad_request" });
+  if (result.status === "taken") return reply.code(409).send({ error: "taken" });
+  return result;
+});
+
+app.delete("/api/me/discord", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  await clearDiscordLink(steamId);
+  forgetPublicStats(steamId);
+  return { ok: true };
 });
 
 app.post("/api/me/sync", async (request, reply) => {
@@ -1058,6 +1098,7 @@ app.post("/api/me/sync", async (request, reply) => {
     ? await applyCareer(steamId, { player: brought }, "tracker")
     : await refreshCareer(steamId);
   const coins = result.saved ? await rewardForRefresh(steamId) : -1;
+  forgetPublicStats(steamId);
   return { ok: true, ...result, coins: coins > 0 ? coins : 0, already: coins === 0 };
 });
 
@@ -1090,6 +1131,7 @@ app.patch("/api/me", async (request, reply) => {
   if (accent !== undefined) {
     await sql`UPDATE users SET accent = ${accent || null} WHERE steam_id = ${steamId}`;
   }
+  forgetPublicStats(steamId);
   return { ok: true };
 });
 
@@ -1121,14 +1163,7 @@ app.post("/api/events", async (request, reply) => {
   return { ok: true };
 });
 
-app.get("/api/ratings", async (request) => {
-  const query = request.query as Record<string, unknown>;
-  const sort = SORTS[text(query.sort, 20)] ? text(query.sort, 20) : "elo";
-  const column = SORTS[sort];
-  const season = text(query.season, 20) || config.season;
-  const q = text(query.q, 40).replace(/[%_]/g, "");
-  if (!/^[a-z_]+$/.test(column)) return { season, sort, players: [] };
-  // В рейтинге только свежий снимок карьеры (не старше 48 часов).
+async function queryBoard(season: string, column: string, q: string) {
   const rows = await sql.unsafe(
     `SELECT ids.steam_id, COALESCE(s.season, ?) AS season, s.wardog_level, s.xp, s.account_value, s.cash, s.gold, s.unlocks,
             s.role_assault, s.role_medic, s.role_recon, s.role_support, s.role_driver, s.role_pilot,
@@ -1183,12 +1218,45 @@ app.get("/api/ratings", async (request) => {
      LIMIT 200`,
     [season, season, season, season, q, `%${q}%`, `%${q}%`],
   );
-  return { season, sort, players: rows };
+  return rows as Array<Record<string, unknown>>;
+}
+
+async function ratingsBoard(season: string, sort: string, q: string) {
+  const column = SORTS[sort] ?? "";
+  if (!/^[a-z_]+$/.test(column)) return [];
+  const { value } = await boardCache.get(`${season}|${column}|${q}`, () => queryBoard(season, column, q));
+  return value;
+}
+
+function pageLimit(value: unknown, fallback: number, max: number) {
+  const number = Math.trunc(Number(value));
+  if (!Number.isFinite(number) || number < 1) return fallback;
+  return Math.min(max, number);
+}
+
+app.get("/api/ratings", async (request, reply) => {
+  const query = request.query as Record<string, unknown>;
+  const sort = SORTS[text(query.sort, 20)] ? text(query.sort, 20) : "elo";
+  const season = text(query.season, 20) || config.season;
+  const q = text(query.q, 40).replace(/[%_]/g, "");
+  const offset = Math.min(RATINGS_CAP, Math.max(0, Math.trunc(Number(query.offset) || 0)));
+  const limit = pageLimit(query.limit, 40, 50);
+  const players = await ratingsBoard(season, sort, q);
+  const page = players.slice(offset, offset + limit);
+  reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
+  return {
+    season,
+    sort,
+    total: players.length,
+    offset,
+    limit,
+    hasMore: offset + page.length < players.length,
+    players: page,
+  };
 });
 
-app.get("/api/players/:steamId", async (request, reply) => {
-  const steamId = (request.params as { steamId: string }).steamId;
-  if (!/^\d{17}$/.test(steamId)) return notFound(reply);
+async function buildPlayer(steamId: string) {
+  if (!/^\d{17}$/.test(steamId)) return null;
   const users = await sql<Array<Record<string, unknown>>>`
     SELECT steam_id, persona, avatar, country, cis_opt_in, hide_leaderboard, discord_name, motto, accent, created_at
     FROM users WHERE steam_id = ${steamId}
@@ -1201,7 +1269,7 @@ app.get("/api/players/:steamId", async (request, reply) => {
     `;
     if (!seen.length) {
       const punishments = await punishmentsFor(steamId);
-      if (!punishments.length) return notFound(reply);
+      if (!punishments.length) return null;
       return {
         user: {
           steam_id: steamId,
@@ -1273,6 +1341,51 @@ app.get("/api/players/:steamId", async (request, reply) => {
       banner: picture(squad.banner_path),
     } : null,
     sync: sync[0] ?? null,
+  };
+}
+
+function withHistoryPage(payload: Record<string, unknown>, offset: number, limit: number) {
+  const combat = payload.combat;
+  if (!combat || typeof combat !== "object" || !Array.isArray((combat as { history?: unknown }).history)) return payload;
+  const card = combat as { history: unknown[] };
+  const start = Math.max(0, offset);
+  return {
+    ...payload,
+    combat: {
+      ...card,
+      history: card.history.slice(start, start + limit),
+      historyTotal: card.history.length,
+      historyOffset: start,
+    },
+  };
+}
+
+app.get("/api/players/:steamId/matches", async (request, reply) => {
+  const steamId = (request.params as { steamId: string }).steamId;
+  if (!/^\d{17}$/.test(steamId)) return notFound(reply);
+  const query = request.query as Record<string, unknown>;
+  const offset = Math.min(500, Math.max(0, Math.trunc(Number(query.offset) || 0)));
+  const limit = pageLimit(query.limit, HISTORY_PAGE, 50);
+  const { value } = await playerCache.get(steamId, () => buildPlayer(steamId));
+  if (!value) return notFound(reply);
+  const combat = value.combat as { history?: unknown[] } | null;
+  const history = Array.isArray(combat?.history) ? combat.history : [];
+  const matches = history.slice(offset, offset + limit);
+  reply.header("cache-control", "public, max-age=15, stale-while-revalidate=45");
+  return { matches, total: history.length, offset, limit, hasMore: offset + matches.length < history.length };
+});
+
+app.get("/api/players/:steamId", async (request, reply) => {
+  const steamId = (request.params as { steamId: string }).steamId;
+  if (!/^\d{17}$/.test(steamId)) return notFound(reply);
+  const { value } = await playerCache.get(steamId, () => buildPlayer(steamId));
+  if (!value) return notFound(reply);
+  const board = await ratingsBoard(config.season, "level", "");
+  const place = board.findIndex((row) => String(row.steam_id) === steamId);
+  reply.header("cache-control", "public, max-age=15, stale-while-revalidate=45");
+  return {
+    ...withHistoryPage(value, 0, HISTORY_PAGE),
+    ladder: { place: place >= 0 ? place + 1 : null, of: board.length, sort: "level" },
   };
 });
 
@@ -2549,6 +2662,35 @@ app.delete("/api/admin/shop/:id", async (request, reply) => {
   const id = Number((request.params as { id: string }).id);
   if (!Number.isInteger(id) || id < 1 || !(await removeProduct(id))) return notFound(reply);
   return { ok: true };
+});
+
+app.get("/api/bot/discord-links", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  return { requests: await pendingDiscordLinks() };
+});
+
+app.post("/api/bot/discord-links", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = asObject(request.body);
+  const action = text(body?.action, 16);
+  const discordId = text(body?.discordId, 32);
+  const steamId = text(body?.steamId, 20);
+  if (action === "confirm") {
+    const result = await confirmDiscordLink(discordId, text(body?.discordName, 80));
+    if (result.ok) forgetPublicStats(result.steamId);
+    return result;
+  }
+  if (action === "deny") return denyDiscordLink(discordId);
+  if (action === "dm") {
+    if (!/^\d{17}$/.test(steamId)) return reply.code(400).send({ error: "bad_request" });
+    return { ok: await markDiscordDm(steamId, discordId) };
+  }
+  if (action === "fail") {
+    if (!/^\d{17}$/.test(steamId)) return reply.code(400).send({ error: "bad_request" });
+    await failDiscordLink(steamId, discordId, text(body?.detail, 40));
+    return { ok: true };
+  }
+  return reply.code(400).send({ error: "bad_request" });
 });
 
 app.get("/api/bot/shop-grants", async (request, reply) => {
