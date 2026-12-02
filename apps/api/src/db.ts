@@ -207,8 +207,37 @@ export async function migrate() {
       updated_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await sql.unsafe(`
+    CREATE TABLE IF NOT EXISTS discord_link_requests (
+      steam_id varchar(20) NOT NULL PRIMARY KEY,
+      discord_id varchar(32) NOT NULL,
+      status varchar(16) NOT NULL,
+      detail varchar(40) NOT NULL DEFAULT '',
+      created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+      CONSTRAINT discord_link_user FOREIGN KEY (steam_id) REFERENCES users (steam_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await sql`UPDATE users SET cis_opt_in = 1 WHERE cis_opt_in = 0`;
   if (config.ownerSteamId) {
     await sql`INSERT IGNORE INTO admins (steam_id) VALUES (${config.ownerSteamId})`;
+  }
+  await ensureKdColumn();
+}
+
+async function ensureKdColumn() {
+  try {
+    const rows = await sql.unsafe<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'server_combat' AND COLUMN_NAME = 'kd'`,
+    );
+    if (!Number(rows[0]?.n)) {
+      await sql.unsafe(
+        `ALTER TABLE server_combat ADD COLUMN kd DECIMAL(8,2)
+         AS (CASE WHEN deaths = 0 THEN kills ELSE ROUND(kills / deaths, 2) END) PERSISTENT`,
+      );
+    }
+    await sql.unsafe(`CREATE INDEX IF NOT EXISTS server_combat_kd ON server_combat (kd)`);
+  } catch (error) {
+    console.error("FOB API: индекс K/D", error instanceof Error ? error.message : error);
   }
 }
