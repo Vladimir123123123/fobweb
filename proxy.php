@@ -59,7 +59,15 @@ foreach (preg_split("/\r\n|\n|\r/", $rawHeaders) as $line) {
     if ($line === '') {
         continue;
     }
-    if (stripos($line, 'Content-Type:') === 0 || stripos($line, 'Set-Cookie:') === 0 || stripos($line, 'Location:') === 0) {
+    $lower = strtolower($line);
+    if (
+        strpos($lower, 'content-type:') === 0
+        || strpos($lower, 'set-cookie:') === 0
+        || strpos($lower, 'location:') === 0
+        || strpos($lower, 'cache-control:') === 0
+        || strpos($lower, 'etag:') === 0
+        || strpos($lower, 'vary:') === 0
+    ) {
         header($line, false);
     }
 }
