@@ -3,15 +3,6 @@ import Base from "../layouts/Base.astro";
 import { PHASES, phaseForDate, formatRuRange, type RulePhase } from "../data/server-rules";
 
 const nowPhase = phaseForDate();
-const schedule = PHASES.map((phase) => ({
-  id: phase.id,
-  name: phase.name,
-  range: formatRuRange(phase.from, phase.until),
-  summary: phase.summary,
-  current: phase.id === nowPhase.id,
-}));
-const currentStep = schedule.find((phase) => phase.current) ?? schedule[0];
-const laterSteps = schedule.filter((phase) => phase.id !== currentStep.id);
 
 function markText(item: RulePhase["banWeapons"][number]) {
   let html = item.text;
@@ -31,20 +22,28 @@ function renderCards(items: RulePhase["banWeapons"], tone: "deny" | "allow") {
   }).join("")}</div>`;
 }
 
-const phasesJson = JSON.stringify(
-  PHASES.map((phase) => ({
+const phasesView = PHASES.map((phase) => {
+  const emptyBans = phase.banWeapons.length === 0 && phase.banVehicles.length === 0;
+  return {
     id: phase.id,
     title: phase.title,
     name: phase.name,
     summary: phase.summary,
-    from: phase.from,
-    until: phase.until,
     range: formatRuRange(phase.from, phase.until),
+    current: phase.id === nowPhase.id,
+    emptyBans,
     banWeapons: renderCards(phase.banWeapons, "deny"),
     banVehicles: renderCards(phase.banVehicles, "deny"),
     allowWeapons: renderCards(phase.allowWeapons, "allow"),
     allowVehicles: renderCards(phase.allowVehicles, "allow"),
-    emptyBans: phase.banWeapons.length === 0 && phase.banVehicles.length === 0,
+  };
+});
+
+const phasesJson = JSON.stringify(
+  PHASES.map((phase) => ({
+    id: phase.id,
+    from: phase.from,
+    until: phase.until,
   })),
 );
 ---
@@ -69,57 +68,52 @@ const phasesJson = JSON.stringify(
 
     <section class="phase-board" aria-label="Этапы сезона">
       <div class="hall-head">
-        <h2>Сейчас</h2>
-        <p class="note">Этап {nowPhase.id}. Следующие стартуют, когда объявим дату.</p>
+        <h2>Этапы сезона</h2>
+        <p class="note">Сейчас этап {nowPhase.id}. Следующие стартуют, когда объявим дату. Ниже — полный список запретов и разрешений по каждому этапу.</p>
       </div>
       <ol class="phase-track" id="phase-track">
-        <li class="phase-step on" data-phase={currentStep.id}>
-          <span class="phase-num">{currentStep.id}</span>
-          <div>
-            <b>{currentStep.name}</b>
-            <small>{currentStep.range}</small>
-            <em>{currentStep.summary}</em>
-          </div>
-        </li>
+        {phasesView.map((phase) => (
+          <li class:list={["phase-step", { on: phase.current }]} data-phase={phase.id}>
+            <span class="phase-num">{phase.id}</span>
+            <div>
+              <b>{phase.name}</b>
+              <small>{phase.range}</small>
+              <em>{phase.summary}</em>
+            </div>
+          </li>
+        ))}
       </ol>
-      {laterSteps.length > 0 && (
-        <details class="phase-later">
-          <summary>Остальные этапы</summary>
-          <ol class="phase-track">
-            {laterSteps.map((phase) => (
-              <li class="phase-step" data-phase={phase.id}>
-                <span class="phase-num">{phase.id}</span>
-                <div>
-                  <b>{phase.name}</b>
-                  <small>{phase.range}</small>
-                  <em>{phase.summary}</em>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
     </section>
 
-    <details class="rule-acc" open id="ban-box">
-      <summary>Запрещено <span class="phase-chip" id="ban-chip">этап {nowPhase.id}</span></summary>
-      <div id="ban-body">
-        <h3>Нельзя · оружие</h3>
-        <div set:html={renderCards(nowPhase.banWeapons, "deny")} />
-        <h3>Нельзя · техника</h3>
-        <div set:html={renderCards(nowPhase.banVehicles, "deny")} />
-      </div>
-    </details>
-
-    <details class="rule-acc" open>
-      <summary>Можно</summary>
-      <div id="allow-body">
+    {phasesView.map((phase) => (
+      <section
+        class:list={["phase-board", "phase-detail", { current: phase.current }]}
+        data-phase-detail={phase.id}
+        aria-label={phase.name}
+      >
+        <div class="hall-head">
+          <h2>
+            {phase.name}
+            {phase.current && <span class="phase-chip">сейчас</span>}
+          </h2>
+          <p class="note">{phase.range} · {phase.summary}</p>
+        </div>
+        {phase.emptyBans ? (
+          <p class="note">На этом этапе отдельных запретов по оружию и технике нет. Остаются общие правила сервера.</p>
+        ) : (
+          <>
+            <h3>Нельзя · оружие</h3>
+            <div set:html={phase.banWeapons} />
+            <h3>Нельзя · техника</h3>
+            <div set:html={phase.banVehicles} />
+          </>
+        )}
         <h3>Можно · оружие</h3>
-        <div set:html={renderCards(nowPhase.allowWeapons, "allow")} />
+        <div set:html={phase.allowWeapons} />
         <h3>Можно · техника</h3>
-        <div set:html={renderCards(nowPhase.allowVehicles, "allow")} />
-      </div>
-    </details>
+        <div set:html={phase.allowVehicles} />
+      </section>
+    ))}
 
     <details class="rule-acc">
       <summary>Страйки (killfeed)</summary>
@@ -179,37 +173,20 @@ const phasesJson = JSON.stringify(
     return `${y}-${m}-${d}`;
   }
 
-  function currentPhase() {
+  function currentPhaseId() {
     const day = mskDay();
-    return (
-      phases.find((phase) => phase.from && phase.until && day >= phase.from && day <= phase.until) ||
-      phases[0]
-    );
+    const hit = phases.find((phase) => phase.from && phase.until && day >= phase.from && day <= phase.until);
+    return hit?.id ?? phases[0]?.id ?? 1;
   }
 
   function paint() {
-    const phase = currentPhase();
-    const eyebrow = document.querySelector("#rules-eyebrow");
-    const summary = document.querySelector("#rules-summary");
-    const chip = document.querySelector("#ban-chip");
-    const banBody = document.querySelector("#ban-body");
-    const allowBody = document.querySelector("#allow-body");
-    if (eyebrow) eyebrow.textContent = phase.title;
-    if (summary) summary.textContent = phase.summary;
-    if (chip) chip.textContent = `этап ${phase.id}`;
+    const id = currentPhaseId();
     document.querySelectorAll(".phase-step").forEach((node) => {
-      node.classList.toggle("on", Number(node.getAttribute("data-phase")) === phase.id);
+      node.classList.toggle("on", Number(node.getAttribute("data-phase")) === id);
     });
-    if (banBody) {
-      if (phase.emptyBans) {
-        banBody.innerHTML = `<p class="note">На этом этапе отдельных запретов по оружию и технике нет. Остаются общие правила сервера.</p>`;
-      } else {
-        banBody.innerHTML = `<h3>Нельзя · оружие</h3>${phase.banWeapons}<h3>Нельзя · техника</h3>${phase.banVehicles}`;
-      }
-    }
-    if (allowBody) {
-      allowBody.innerHTML = `<h3>Можно · оружие</h3>${phase.allowWeapons}<h3>Можно · техника</h3>${phase.allowVehicles}`;
-    }
+    document.querySelectorAll("[data-phase-detail]").forEach((node) => {
+      node.classList.toggle("current", Number(node.getAttribute("data-phase-detail")) === id);
+    });
   }
 
   paint();
@@ -224,8 +201,13 @@ const phasesJson = JSON.stringify(
     background: #101410;
     border-radius: 16px;
   }
+  .phase-board.current {
+    border-color: rgba(239, 170, 24, 0.7);
+    box-shadow: 0 0 0 1px rgba(239, 170, 24, 0.2);
+  }
   .phase-board .hall-head { margin-bottom: 12px; }
   .phase-board h2 { margin: 0 0 4px; font-size: 1.05rem; }
+  .phase-board h3 { margin: 14px 0 8px; font-size: 0.92rem; color: #e4e4e7; }
   .phase-board .note { margin: 0; color: #a1a1aa; font-size: 0.88rem; }
   .phase-track {
     list-style: none;
@@ -262,57 +244,17 @@ const phasesJson = JSON.stringify(
   .phase-step b { display: block; color: #fff; font-size: 0.95rem; }
   .phase-step small { display: block; color: #ffc107; font-size: 0.8rem; margin: 2px 0 4px; }
   .phase-step em { display: block; color: #a1a1aa; font-style: normal; font-size: 0.86rem; }
-  .phase-later { margin-top: 10px; }
-  .phase-later summary {
-    cursor: pointer;
-    color: #d4d4d8;
-    font-size: 0.88rem;
-    letter-spacing: 0.04em;
-  }
-  .phase-later .phase-track { margin-top: 8px; }
   .phase-chip {
-    float: none;
+    display: inline-block;
     margin-left: 8px;
+    padding: 2px 8px;
+    vertical-align: middle;
     font-size: 11px;
     letter-spacing: 0.06em;
     color: #ffc107;
     border: 1px solid rgba(255, 193, 7, 0.4);
     border-radius: 999px;
-    padding: 2px 8px;
-    vertical-align: middle;
-  }
-  .rule-acc {
-    background: rgba(255,255,255,0.03);
-    border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 16px;
-    margin: 12px 0;
-    overflow: hidden;
-  }
-  .rule-acc summary {
-    cursor: pointer;
-    list-style: none;
-    padding: 16px 18px;
-    font-family: var(--font-hud, Russo One, sans-serif);
-    letter-spacing: 0.08em;
     text-transform: uppercase;
-    font-size: 14px;
-    color: #fff;
   }
-  .rule-acc summary::-webkit-details-marker { display: none; }
-  .rule-acc summary::after {
-    content: "+";
-    float: right;
-    color: #ffc107;
-  }
-  .rule-acc[open] summary::after { content: "−"; }
-  .rule-acc > :not(summary) { padding: 0 18px 16px; color: #a1a1aa; font-size: 14px; line-height: 1.5; }
-  .rule-acc h3 { color: #fff; font-size: 13px; margin: 12px 0 6px; letter-spacing: 0.08em; text-transform: uppercase; }
-  .rule-acc ul { padding-left: 1.15rem; margin: 0.4rem 0; }
-  .rule-acc li { margin: 0.35rem 0; }
-  .hi { color: #ffc107; font-weight: 600; }
-  .rules-foot { margin-top: 1.5rem; color: #a1a1aa; font-size: 14px; }
-  .rules-page table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
-  .rules-page th, .rules-page td { border: 1px solid rgba(255,255,255,0.1); padding: 0.45rem 0.55rem; text-align: left; }
-  .rules-page th { color: #ffc107; }
-  .note { color: #a1a1aa; }
+  .phase-detail .rule-cards { margin-bottom: 4px; }
 </style>

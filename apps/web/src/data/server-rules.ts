@@ -25,7 +25,7 @@ export const PHASES: RulePhase[] = [
     name: "Этап 1 · Infantry Only",
     title: "FOB #1 · INFANTRY ONLY",
     from: SEASON_RULES_START,
-    until: "2026-12-02",
+    until: "2099-12-31",
     summary: "Только пехота и транспорт. Без снайперок, MGL и всей ударной техники.",
     banWeapons: [
       { text: "Снайперки (Snipers)", icon: "t_ui_vendor_wepn_008.webp" },
@@ -51,8 +51,8 @@ export const PHASES: RulePhase[] = [
     id: 2,
     name: "Этап 2 · Restricted",
     title: "FOB #1 · Phase 2 · Restricted Combat 50/50",
-    from: "2026-12-03",
-    until: "2099-12-31",
+    from: null,
+    until: null,
     summary: "Нельзя снайперки, DMR, Havoc и SPH-2. Танки, Gepard, MGL и миниганы AH-6 можно.",
     banWeapons: [
       { text: "Снайперские винтовки (Snipers)", icon: "t_ui_vendor_wepn_008.webp" },
