@@ -1,16 +1,14 @@
 ---
 import Base from "../layouts/Base.astro";
-import { PHASES, phaseForDate, formatRuRange, type RulePhase } from "../data/server-rules";
+import { RULES, type RuleItem } from "../data/server-rules";
 
-const nowPhase = phaseForDate();
-
-function markText(item: RulePhase["banWeapons"][number]) {
+function markText(item: RuleItem) {
   let html = item.text;
   for (const mark of item.hi ?? []) html = html.replaceAll(mark, `<b class="hi">${mark}</b>`);
   return html;
 }
 
-function renderCards(items: RulePhase["banWeapons"], tone: "deny" | "allow") {
+function renderCards(items: RuleItem[], tone: "deny" | "allow") {
   if (!items.length) {
     return `<p class="note">В этом списке пусто.</p>`;
   }
@@ -21,106 +19,56 @@ function renderCards(items: RulePhase["banWeapons"], tone: "deny" | "allow") {
     return `<article class="rule-card ${tone}">${icon}<p>${markText(item)}</p></article>`;
   }).join("")}</div>`;
 }
-
-const phasesView = PHASES.map((phase) => {
-  const emptyBans = phase.banWeapons.length === 0 && phase.banVehicles.length === 0;
-  return {
-    id: phase.id,
-    title: phase.title,
-    name: phase.name,
-    summary: phase.summary,
-    range: formatRuRange(phase.from, phase.until),
-    current: phase.id === nowPhase.id,
-    emptyBans,
-    banWeapons: renderCards(phase.banWeapons, "deny"),
-    banVehicles: renderCards(phase.banVehicles, "deny"),
-    allowWeapons: renderCards(phase.allowWeapons, "allow"),
-    allowVehicles: renderCards(phase.allowVehicles, "allow"),
-  };
-});
-
-const phasesJson = JSON.stringify(
-  PHASES.map((phase) => ({
-    id: phase.id,
-    from: phase.from,
-    until: phase.until,
-  })),
-);
 ---
 <Base
   title="Правила сервера — FOB WARDOGS"
-  description={`${nowPhase.title}. Этапы сезона: infantry → restricted → snipers → full open.`}
+  description={`${RULES.title}. ${RULES.summary}`}
 >
   <article class="legal rules-page">
-    <p class="eyebrow" id="rules-eyebrow">{nowPhase.title}</p>
+    <p class="eyebrow">{RULES.title}</p>
     <h1>Правила сервера</h1>
-    <p class="lead" id="rules-lead">
+    <p class="lead">
       Как в MOTD на сервере. Без читов и расизма. Чат — <b class="hi">English</b>. Играйте в команде.
-      Сейчас: <b class="hi" id="rules-summary">{nowPhase.summary}</b>
+      <b class="hi">{RULES.summary}</b>
     </p>
 
-    <section class="phase-board" aria-label="Матч">
+    <section class="phase-board current" aria-label="Режим">
       <div class="hall-head">
-        <h2>Матч</h2>
-        <p class="note">MIX ставит 12 карт в случайном порядке: 4 пехотного режима, 4 стандартного и 4 хардкорного. Тик 18 секунд, поэтому матч в среднем длится 30–45 минут.</p>
+        <h2>Режим сервера</h2>
+        <p class="note">Постоянно. Дальше эти правила не меняются.</p>
       </div>
+      <ul class="mode-list">
+        <li><b>Основная игра</b> — {RULES.modePlay}</li>
+        <li><b>Сидинг</b> — {RULES.modeSeed}</li>
+      </ul>
     </section>
 
-    <section class="phase-board" aria-label="Этапы сезона">
+    <section class="phase-board current" aria-label="Запрещено">
       <div class="hall-head">
-        <h2>Этапы сезона</h2>
-        <p class="note">Сейчас этап {nowPhase.id}. Следующие стартуют, когда объявим дату. Ниже — полный список запретов и разрешений по каждому этапу.</p>
+        <h2>Запрещено</h2>
       </div>
-      <ol class="phase-track" id="phase-track">
-        {phasesView.map((phase) => (
-          <li class:list={["phase-step", { on: phase.current }]} data-phase={phase.id}>
-            <span class="phase-num">{phase.id}</span>
-            <div>
-              <b>{phase.name}</b>
-              <small>{phase.range}</small>
-              <em>{phase.summary}</em>
-            </div>
-          </li>
-        ))}
-      </ol>
+      <h3>Нельзя · оружие</h3>
+      <div set:html={renderCards(RULES.banWeapons, "deny")} />
+      <h3>Нельзя · техника</h3>
+      <div set:html={renderCards(RULES.banVehicles, "deny")} />
     </section>
 
-    {phasesView.map((phase) => (
-      <section
-        class:list={["phase-board", "phase-detail", { current: phase.current }]}
-        data-phase-detail={phase.id}
-        aria-label={phase.name}
-      >
-        <div class="hall-head">
-          <h2>
-            {phase.name}
-            {phase.current && <span class="phase-chip">сейчас</span>}
-          </h2>
-          <p class="note">{phase.range} · {phase.summary}</p>
-        </div>
-        {phase.emptyBans ? (
-          <p class="note">На этом этапе отдельных запретов по оружию и технике нет. Остаются общие правила сервера.</p>
-        ) : (
-          <>
-            <h3>Нельзя · оружие</h3>
-            <div set:html={phase.banWeapons} />
-            <h3>Нельзя · техника</h3>
-            <div set:html={phase.banVehicles} />
-          </>
-        )}
-        <h3>Можно · оружие</h3>
-        <div set:html={phase.allowWeapons} />
-        <h3>Можно · техника</h3>
-        <div set:html={phase.allowVehicles} />
-      </section>
-    ))}
+    <section class="phase-board" aria-label="Можно">
+      <div class="hall-head">
+        <h2>Можно</h2>
+      </div>
+      <h3>Можно · оружие</h3>
+      <div set:html={renderCards(RULES.allowWeapons, "allow")} />
+      <h3>Можно · техника</h3>
+      <div set:html={renderCards(RULES.allowVehicles, "allow")} />
+    </section>
 
     <details class="rule-acc">
       <summary>Страйки (killfeed)</summary>
       <ul>
-        <li>Убийство <b class="hi">запрещённым на текущем этапе</b> оружием / техникой = 1 страйк.</li>
+        <li>Убийство <b class="hi">запрещённым</b> оружием / техникой = 1 страйк.</li>
         <li>Мультикилл одной атакой = <b class="hi">1 страйк</b>, не по числу жертв.</li>
-        <li>Гранаты разрешены на всех этапах (если не запрещены иначе) — кидать по врагам можно.</li>
+        <li>Гранаты разрешены — кидать по врагам можно.</li>
       </ul>
     </details>
 
@@ -145,7 +93,7 @@ const phasesJson = JSON.stringify(
           <tr><th>Нарушение</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr>
         </thead>
         <tbody>
-          <tr><td>Запрет текущего этапа</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
+          <tr><td>Запрет оружия / техники</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
           <tr><td>Оскорбления / токсик</td><td>варн</td><td>мут 1 ч</td><td>мут 24 ч</td><td>бан 3–7 д</td></tr>
           <tr><td>Ложный донос</td><td>бан 7 д</td><td>перм</td><td>—</td><td>—</td></tr>
           <tr><td>Читы / расизм</td><td>перм</td><td>—</td><td>—</td><td>—</td></tr>
@@ -156,41 +104,6 @@ const phasesJson = JSON.stringify(
     <p class="rules-foot"><a href="https://discord.gg/fob">discord.gg/fob</a> · Good luck, soldier!</p>
   </article>
 </Base>
-
-<script define:vars={{ phasesJson }}>
-  const phases = JSON.parse(phasesJson);
-
-  function mskDay() {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Moscow",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date());
-    const y = parts.find((p) => p.type === "year")?.value;
-    const m = parts.find((p) => p.type === "month")?.value;
-    const d = parts.find((p) => p.type === "day")?.value;
-    return `${y}-${m}-${d}`;
-  }
-
-  function currentPhaseId() {
-    const day = mskDay();
-    const hit = phases.find((phase) => phase.from && phase.until && day >= phase.from && day <= phase.until);
-    return hit?.id ?? phases[0]?.id ?? 1;
-  }
-
-  function paint() {
-    const id = currentPhaseId();
-    document.querySelectorAll(".phase-step").forEach((node) => {
-      node.classList.toggle("on", Number(node.getAttribute("data-phase")) === id);
-    });
-    document.querySelectorAll("[data-phase-detail]").forEach((node) => {
-      node.classList.toggle("current", Number(node.getAttribute("data-phase-detail")) === id);
-    });
-  }
-
-  paint();
-</script>
 
 <style>
   .rules-page .lead { max-width: 62ch; color: #a1a1aa; font-size: 15px; line-height: 1.55; }
@@ -209,52 +122,12 @@ const phasesJson = JSON.stringify(
   .phase-board h2 { margin: 0 0 4px; font-size: 1.05rem; }
   .phase-board h3 { margin: 14px 0 8px; font-size: 0.92rem; color: #e4e4e7; }
   .phase-board .note { margin: 0; color: #a1a1aa; font-size: 0.88rem; }
-  .phase-track {
-    list-style: none;
+  .mode-list {
     margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 8px;
+    padding-left: 1.1rem;
+    color: #e4e4e7;
+    line-height: 1.55;
   }
-  .phase-step {
-    display: grid;
-    grid-template-columns: 36px 1fr;
-    gap: 10px;
-    align-items: start;
-    padding: 10px 12px;
-    border-radius: 12px;
-    border: 1px solid rgba(255,255,255,0.08);
-    background: #0c0e0d;
-  }
-  .phase-step.on {
-    border-color: rgba(239, 170, 24, 0.55);
-    background: rgba(239, 170, 24, 0.08);
-  }
-  .phase-num {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    font-weight: 800;
-    color: #0a0a0a;
-    background: #5a5a5a;
-  }
-  .phase-step.on .phase-num { background: #ffc107; }
-  .phase-step b { display: block; color: #fff; font-size: 0.95rem; }
-  .phase-step small { display: block; color: #ffc107; font-size: 0.8rem; margin: 2px 0 4px; }
-  .phase-step em { display: block; color: #a1a1aa; font-style: normal; font-size: 0.86rem; }
-  .phase-chip {
-    display: inline-block;
-    margin-left: 8px;
-    padding: 2px 8px;
-    vertical-align: middle;
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    color: #ffc107;
-    border: 1px solid rgba(255, 193, 7, 0.4);
-    border-radius: 999px;
-    text-transform: uppercase;
-  }
-  .phase-detail .rule-cards { margin-bottom: 4px; }
+  .mode-list li { margin: 6px 0; }
+  .mode-list b { color: #ffc107; }
 </style>
