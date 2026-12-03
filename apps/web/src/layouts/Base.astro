@@ -97,6 +97,14 @@ const jsonLd = JSON.stringify({
         </div>
       </div>
     </header>
+    <p class="rules-week" id="rules-week">Правила изменены. Ознакомиться можно в <a href="https://discord.gg/fob">Discord</a> или на <a href="/rules">сайте сообщества</a>.</p>
+    <script is:inline>
+      (function () {
+        var node = document.getElementById("rules-week");
+        if (!node) return;
+        if (Date.now() > Date.parse("2026-12-10T21:00:00Z")) node.remove();
+      })();
+    </script>
     <main class="wrap">
       <slot />
     </main>
