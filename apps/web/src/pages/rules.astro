@@ -10,6 +10,8 @@ const schedule = PHASES.map((phase) => ({
   summary: phase.summary,
   current: phase.id === nowPhase.id,
 }));
+const currentStep = schedule.find((phase) => phase.current) ?? schedule[0];
+const laterSteps = schedule.filter((phase) => phase.id !== currentStep.id);
 
 function markText(item: RulePhase["banWeapons"][number]) {
   let html = item.text;
@@ -58,23 +60,45 @@ const phasesJson = JSON.stringify(
       Сейчас: <b class="hi" id="rules-summary">{nowPhase.summary}</b>
     </p>
 
+    <section class="phase-board" aria-label="Матч">
+      <div class="hall-head">
+        <h2>Матч</h2>
+        <p class="note">MIX ставит 12 карт в случайном порядке: 4 пехотного режима, 4 стандартного и 4 хардкорного. Тик 18 секунд, поэтому матч в среднем длится 30–45 минут.</p>
+      </div>
+    </section>
+
     <section class="phase-board" aria-label="Этапы сезона">
       <div class="hall-head">
-        <h2>Этапы сезона</h2>
-        <p class="note">Сейчас действует этап 1. Старт следующих этапов — когда объявим (дата не определена).</p>
+        <h2>Сейчас</h2>
+        <p class="note">Этап {nowPhase.id}. Следующие стартуют, когда объявим дату.</p>
       </div>
       <ol class="phase-track" id="phase-track">
-        {schedule.map((phase) => (
-          <li class:list={["phase-step", { on: phase.current }]} data-phase={phase.id}>
-            <span class="phase-num">{phase.id}</span>
-            <div>
-              <b>{phase.name}</b>
-              <small>{phase.range}</small>
-              <em>{phase.summary}</em>
-            </div>
-          </li>
-        ))}
+        <li class="phase-step on" data-phase={currentStep.id}>
+          <span class="phase-num">{currentStep.id}</span>
+          <div>
+            <b>{currentStep.name}</b>
+            <small>{currentStep.range}</small>
+            <em>{currentStep.summary}</em>
+          </div>
+        </li>
       </ol>
+      {laterSteps.length > 0 && (
+        <details class="phase-later">
+          <summary>Остальные этапы</summary>
+          <ol class="phase-track">
+            {laterSteps.map((phase) => (
+              <li class="phase-step" data-phase={phase.id}>
+                <span class="phase-num">{phase.id}</span>
+                <div>
+                  <b>{phase.name}</b>
+                  <small>{phase.range}</small>
+                  <em>{phase.summary}</em>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </section>
 
     <details class="rule-acc" open id="ban-box">
@@ -238,6 +262,14 @@ const phasesJson = JSON.stringify(
   .phase-step b { display: block; color: #fff; font-size: 0.95rem; }
   .phase-step small { display: block; color: #ffc107; font-size: 0.8rem; margin: 2px 0 4px; }
   .phase-step em { display: block; color: #a1a1aa; font-style: normal; font-size: 0.86rem; }
+  .phase-later { margin-top: 10px; }
+  .phase-later summary {
+    cursor: pointer;
+    color: #d4d4d8;
+    font-size: 0.88rem;
+    letter-spacing: 0.04em;
+  }
+  .phase-later .phase-track { margin-top: 8px; }
   .phase-chip {
     float: none;
     margin-left: 8px;

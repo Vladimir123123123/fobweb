@@ -262,7 +262,7 @@ import Base from "../layouts/Base.astro";
           }).join("");
           const price = Number(clan.price) || 0;
           return `<section class="clan-desk">
-            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты и взносы состава идут в казну. За рубли: <b>300 ₽</b> за слот, первая покупка от <b>10</b>, докупка от <b>1</b> — тикет «Клановый VIP» в Discord. Выдаёте сами; смена носителя — через 24 часа после выдачи.</p></div>
+            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Казна растёт только взносами состава. Слот покупается из этих очков. Выдаёте сами; смена носителя — через 24 часа. <a href="https://discord.gg/fob" target="_blank" rel="noopener">Тикет «Клановый VIP»</a> — если платите рублями.</p></div>
             <p class="clan-flash" id="clan-flash" hidden></p>
             <p class="clan-stats"><b>${Number(clan.coins) || 0}</b> очков в казне · <b>${slots.length}</b> VIP ${slotWord(slots.length)} · ${esc(paid)}</p>
             ${fundForm}

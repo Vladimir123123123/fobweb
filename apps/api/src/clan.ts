@@ -84,23 +84,6 @@ export async function depositClanPoints(squadId: number, steamId: string, amount
   });
 }
 
-export async function creditClanQuest(tx: Sql, steamId: string, coins: number) {
-  if (coins < 1) return;
-  const rows = await tx<Array<{ squad_id: number }>>`
-    SELECT m.squad_id
-    FROM squad_members m
-    JOIN squads s ON s.id = m.squad_id
-    WHERE m.steam_id = ${steamId} AND m.status = 'member' AND s.status <> 'rejected'
-    LIMIT 1
-  `;
-  const squadId = Number(rows[0]?.squad_id || 0);
-  if (!squadId) return;
-  await tx`
-    INSERT INTO squad_wallets (squad_id, coins) VALUES (${squadId}, ${coins})
-    ON DUPLICATE KEY UPDATE coins = coins + ${coins}
-  `;
-}
-
 async function offer(tx: Sql = sql) {
   const rows = await tx<Array<{ id: number; price: number; days: number; title: string }>>`
     SELECT id, price, days, title
