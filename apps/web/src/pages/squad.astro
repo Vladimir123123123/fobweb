@@ -392,11 +392,19 @@ import Base from "../layouts/Base.astro";
         const note = document.querySelector("#squad-note")!;
         const price = Number((data.promo as { price?: number } | null)?.price) || 600;
         if (!window.confirm(`Списать ${price} очков казны за 7 дней баннера на главной?`)) return;
-        const sent = await fetch("/api/squad-promos", {
+        const buyBody = JSON.stringify({ squadId: Number(id) });
+        let sent = await fetch("/api/squad-promos", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ squadId: Number(id) }),
+          body: buyBody,
         });
+        if (sent.status === 404) {
+          sent = await fetch("/api/squad-ads", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: buyBody,
+          });
+        }
         const body = await sent.json().catch(() => ({}));
         if (sent.status === 401) {
           location.href = `/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}`;

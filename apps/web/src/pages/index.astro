@@ -32,7 +32,12 @@ const phase = phaseForDate();
     <div class="promo-rail" id="promo-rail"><p class="note">Загрузка ленты…</p></div>
   </section>
   <script is:inline>
-    fetch("/api/squad-promos").then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+    function loadSquadPromos(url) {
+      return fetch(url).then(function (r) { return r.ok ? r.json() : Promise.reject(); });
+    }
+    loadSquadPromos("/api/squad-promos").catch(function () {
+      return loadSquadPromos("/api/squad-ads");
+    }).then(function (data) {
       if (data) {
         window.__squadPromos = data;
         window.dispatchEvent(new Event("squad-promos-ready"));
@@ -374,7 +379,8 @@ const phase = phaseForDate();
       const early = (window as Window & { __squadPromos?: { promos?: PromoCard[]; ads?: PromoCard[]; price?: number } }).__squadPromos;
       if (applyPromosPayload(early)) return;
       try {
-        const response = await fetch("/api/squad-promos");
+        let response = await fetch("/api/squad-promos");
+        if (!response.ok) response = await fetch("/api/squad-ads");
         if (!response.ok) {
           paintPromos([]);
           return;
@@ -411,7 +417,8 @@ const phase = phaseForDate();
         location.href = `/auth/steam?next=${encodeURIComponent("/")}`;
         return;
       }
-      const response = await fetch("/api/squad-promos/mine");
+      let response = await fetch("/api/squad-promos/mine");
+      if (response.status === 404) response = await fetch("/api/squad-ads/mine");
       if (response.status === 401) {
         location.href = `/auth/steam?next=${encodeURIComponent("/")}`;
         return;
@@ -449,11 +456,19 @@ const phase = phaseForDate();
         image = await fileToDataUrl(file);
       }
       promoBuy.disabled = true;
-      const sent = await fetch("/api/squad-promos", {
+      const buyBody = JSON.stringify({ squadId, image: image || undefined });
+      let sent = await fetch("/api/squad-promos", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ squadId, image: image || undefined }),
+        body: buyBody,
       });
+      if (sent.status === 404) {
+        sent = await fetch("/api/squad-ads", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: buyBody,
+        });
+      }
       const body = await sent.json().catch(() => ({}));
       promoBuy.disabled = false;
       if (sent.status === 401) {
