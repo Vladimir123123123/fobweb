@@ -53,14 +53,13 @@ export const PHASES: RulePhase[] = [
     title: "FOB #1 · Phase 2 · Restricted Combat 50/50",
     from: "2026-12-03",
     until: "2099-12-31",
-    summary: "Нельзя снайперки, DMR, Havoc, Gepard и SPH-2. Танки, MGL и миниганы AH-6 можно.",
+    summary: "Нельзя снайперки, DMR, Havoc и SPH-2. Танки, Gepard, MGL и миниганы AH-6 можно.",
     banWeapons: [
       { text: "Снайперские винтовки (Snipers)", icon: "t_ui_vendor_wepn_008.webp" },
       { text: "Снайперские винтовки марксмана (Marksman / DMR)", icon: "t_ui_vendor_wepn_015.webp" },
     ],
     banVehicles: [
       { text: "Havoc: пушка 30mm и ракеты 122mm", hi: ["Havoc", "30mm", "122mm"], icon: "t_ui_vendor_havoc.webp" },
-      { text: "Flakpanzer Gepard и пушка 35mm", hi: ["Gepard", "35mm"], icon: "t_ui_vendor_gepard.webp" },
       { text: "SPH-2 и её артиллерия", hi: ["SPH-2"], icon: "t_ui_vehicle_pvtank_temp_512x512.webp" },
     ],
     allowWeapons: [
@@ -70,6 +69,7 @@ export const PHASES: RulePhase[] = [
     ],
     allowVehicles: [
       { text: "Танки L2A6 и T-72B3, с пушками и пулемётами", hi: ["L2A6", "T-72B3"], icon: "t_ui_vendor_tnk_04.webp" },
+      { text: "Flakpanzer Gepard и пушка 35mm", hi: ["Gepard", "35mm"], icon: "t_ui_vendor_gepard.webp" },
       { text: "Littlebird / AH-6 с миниганами и ракетами", hi: ["AH-6"], icon: "t_ui_vehicle_littlebird_guns_bc.webp" },
       { text: "Lakota, Humvee, Ural, БТР и остальной транспорт", hi: ["Lakota", "Humvee", "Ural"], icon: "t_ui_vehicle_ural.webp" },
     ],
