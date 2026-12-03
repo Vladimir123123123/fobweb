@@ -16,7 +16,7 @@ import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivi
 import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, rewardPing, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
-import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord } from "./discord-activity.js";
+import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord, creditServerTag } from "./discord-activity.js";
 import { clearDiscordLink, confirmDiscordLink, denyDiscordLink, discordLinkState, failDiscordLink, markDiscordDm, pendingDiscordLinks, startDiscordLink } from "./discord-link.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput, shopVipBuyers } from "./shop.js";
 import {
@@ -2619,6 +2619,19 @@ app.get("/api/bot/community", async (request, reply) => {
   const found = await communityByDiscord(discordId);
   if (!found) return reply.code(404).send({ error: "no_link" });
   return found;
+});
+
+app.post("/api/bot/server-tag", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = asObject(request.body);
+  const raw = body?.discordIds;
+  if (!Array.isArray(raw) || !raw.length) return reply.code(400).send({ error: "bad_request" });
+  const discordIds = raw.flatMap((item) => {
+    const id = text(item, 24);
+    return /^\d{5,32}$/.test(id) ? [id] : [];
+  });
+  if (!discordIds.length) return reply.code(400).send({ error: "bad_request" });
+  return creditServerTag(discordIds);
 });
 
 app.post("/api/bot/discord-activity/backfill", async (request, reply) => {

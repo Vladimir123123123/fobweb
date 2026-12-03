@@ -4,11 +4,22 @@ import { communityRank, LEVEL_CAP, LEVEL_STEP } from "./quests.js";
 /** Очки/XP сообщества за Discord-активность. */
 export const DISCORD_MESSAGE = { coins: 2, xp: 0.1 } as const;
 export const DISCORD_VOICE = { coins: 3, xp: 0.3 } as const;
+/** Ежедневный бонус за Discord Server Tag нашего сервера. */
+export const SERVER_TAG_COINS = 100;
 
 const XP_CAP = LEVEL_CAP * LEVEL_STEP;
 
 function round2(value: number) {
   return Math.round(value * 100) / 100;
+}
+
+function moscowDay(date = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Moscow",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
 }
 
 export type DiscordActivityKind = "message" | "voice";
@@ -69,6 +80,58 @@ export async function applyDiscordActivityBatch(
     results.push(await applyDiscordActivity(discordId, kind));
   }
   return results;
+}
+
+/** +100 очков раз в московский день, если бот подтвердил тег сообщества. */
+export async function creditServerTag(discordIds: string[]) {
+  const day = moscowDay();
+  const results: Array<Record<string, unknown>> = [];
+  let granted = 0;
+  let already = 0;
+  let skipped = 0;
+
+  const unique = [...new Set(discordIds.map((id) => String(id || "").trim()).filter((id) => /^\d{5,32}$/.test(id)))];
+  for (const discordId of unique.slice(0, 500)) {
+    const steamId = await steamByDiscord(discordId);
+    if (!steamId) {
+      skipped += 1;
+      results.push({ discordId, ok: false, reason: "no_link" });
+      continue;
+    }
+    const inserted = await sql`
+      INSERT IGNORE INTO tag_days (steam_id, day, coins)
+      VALUES (${steamId}, ${day}, ${SERVER_TAG_COINS})
+    `;
+    if (!inserted.length) {
+      already += 1;
+      results.push({ discordId, steamId, ok: true, already: true, day, coins: SERVER_TAG_COINS });
+      continue;
+    }
+    await creditCommunity(steamId, 0, SERVER_TAG_COINS);
+    granted += 1;
+    const wallet = await sql<Array<{ coins: number }>>`
+      SELECT coins FROM community WHERE steam_id = ${steamId}
+    `;
+    results.push({
+      discordId,
+      steamId,
+      ok: true,
+      already: false,
+      day,
+      coins: SERVER_TAG_COINS,
+      balance: round2(Number(wallet[0]?.coins) || 0),
+    });
+  }
+
+  return {
+    ok: true as const,
+    day,
+    coins: SERVER_TAG_COINS,
+    granted,
+    already,
+    skipped,
+    results,
+  };
 }
 
 export async function communityByDiscord(discordId: string) {

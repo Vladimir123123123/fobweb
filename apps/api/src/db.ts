@@ -232,6 +232,15 @@ export async function migrate() {
       CONSTRAINT discord_link_user FOREIGN KEY (steam_id) REFERENCES users (steam_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await sql.unsafe(`
+    CREATE TABLE IF NOT EXISTS tag_days (
+      steam_id varchar(20) NOT NULL,
+      day date NOT NULL,
+      coins int NOT NULL DEFAULT 0,
+      created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+      PRIMARY KEY (steam_id, day)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await sql`UPDATE users SET cis_opt_in = 1 WHERE cis_opt_in = 0`;
   if (config.ownerSteamId) {
     await sql`INSERT IGNORE INTO admins (steam_id) VALUES (${config.ownerSteamId})`;
