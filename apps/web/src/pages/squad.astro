@@ -392,7 +392,7 @@ import Base from "../layouts/Base.astro";
         const note = document.querySelector("#squad-note")!;
         const price = Number((data.promo as { price?: number } | null)?.price) || 600;
         if (!window.confirm(`Списать ${price} очков казны за 7 дней баннера на главной?`)) return;
-        const sent = await fetch("/api/squad-ads", {
+        const sent = await fetch("/api/squad-promos", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ squadId: Number(id) }),

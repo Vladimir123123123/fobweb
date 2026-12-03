@@ -1969,18 +1969,26 @@ app.post("/api/internal/sync", async (request, reply) => {
   return { ok: true };
 });
 
-app.get("/api/squad-ads", async () => {
-  const ads = await listLivePromos();
-  return { price: PROMO_PRICE, days: PROMO_DAYS, ads };
-});
+async function squadPromosPayload() {
+  const promos = await listLivePromos();
+  return { price: PROMO_PRICE, days: PROMO_DAYS, promos, ads: promos };
+}
 
+app.get("/api/squad-promos", async () => squadPromosPayload());
+app.get("/api/squad-ads", async () => squadPromosPayload());
+
+app.get("/api/squad-promos/mine", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  return officerPromoDesk(steamId);
+});
 app.get("/api/squad-ads/mine", async (request, reply) => {
   const steamId = steamIdOf(request);
   if (!steamId) return reply.code(401).send({ error: "steam" });
   return officerPromoDesk(steamId);
 });
 
-app.post("/api/squad-ads", async (request, reply) => {
+async function buySquadPromoRoute(request: FastifyRequest, reply: FastifyReply) {
   const steamId = steamIdOf(request);
   if (!steamId) return reply.code(401).send({ error: "steam" });
   const body = asObject(request.body);
@@ -1994,7 +2002,9 @@ app.post("/api/squad-ads", async (request, reply) => {
   if (result.error) return reply.code(400).send({ error: result.error });
   await sql`INSERT INTO events (name, steam_id) VALUES ('squad_promo', ${steamId})`;
   return { ok: true, until: result.until, remain: result.remain, image: result.image, price: PROMO_PRICE, days: PROMO_DAYS };
-});
+}
+app.post("/api/squad-promos", buySquadPromoRoute);
+app.post("/api/squad-ads", buySquadPromoRoute);
 
 app.get("/api/media/:file", async (request, reply) => {
   const file = (request.params as { file: string }).file;
