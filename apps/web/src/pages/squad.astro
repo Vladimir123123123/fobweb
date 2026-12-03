@@ -242,18 +242,17 @@ import Base from "../layouts/Base.astro";
               return `<li><b>до ${esc(ruDate(slot.until))}</b> · ${esc(slot.holderName || slot.holder)}${locked} ${clearBtn}</li>`;
             }
             const options = freePeople.map((member) => {
-              const mark = member.discord ? "" : " · нет Discord";
+              const mark = member.discord ? "" : " · роль после привязки Discord";
               return `<option value="${member.steam_id}" data-discord="${member.discord ? "1" : "0"}">${esc(member.persona ?? member.steam_id)}${mark}</option>`;
             }).join("");
             return `<li class="clan-slot-row"><span class="clan-slot-meta"><b>до ${esc(ruDate(slot.until))}</b> · свободен</span> <select data-slot-holder="${slot.id}"><option value="">— участник —</option>${options}</select> <button class="btn small" type="button" data-assign="${slot.id}">Выдать</button></li>`;
           }).join("");
           const price = Number(clan.price) || 0;
-          const ready = freePeople.filter((member) => member.discord).length;
           return `<section class="clan-desk">
             <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты — в казну (слот за очки ниже). За рубли: <b>300 ₽</b> за слот, первая покупка от <b>10</b>, докупка от <b>1</b> — тикет «Клановый VIP» в Discord. Выдаёте сами; смена носителя — через 24 часа после выдачи.</p></div>
             <p class="clan-flash" id="clan-flash" hidden></p>
             <p class="clan-stats"><b>${Number(clan.coins) || 0}</b> очков в казне · <b>${slots.length}</b> VIP ${slotWord(slots.length)} · ${esc(paid)}</p>
-            <p class="note">VIP можно выдать только участнику со статистикой на сайте и привязанным Discord (${ready} из ${freePeople.length} свободных готовы).</p>
+            <p class="note">VIP выдаётся участнику со статистикой на сайте. Резерв на сервере появляется и без Discord. Роль Спонсор — сразу, если Discord уже привязан, иначе после привязки в профиле.</p>
             ${price > 0 ? `<button class="btn small" id="buy-slot" type="button">Купить слот · ${price} очков · ${Number(clan.days) || 0} дней</button>` : `<p class="note">Покупка слота за очки сейчас закрыта.</p>`}
             ${lines ? `<ul class="clan-slots">${lines}</ul>` : ""}
             ${office === "leader" ? `<button class="btn ghost small" id="disband" type="button">Расформировать состав</button>` : ""}
@@ -354,7 +353,7 @@ import Base from "../layouts/Base.astro";
       const clanErrors: Record<string, string> = {
         poor: "В казне не хватает очков.",
         closed: "Покупка слота сейчас закрыта.",
-        discord: "У этого игрока не привязан Discord на fob-wd.ru. Пусть зайдёт на сайт → профиль → привязка Discord, потом выдайте снова.",
+        discord: "Роль в Discord появится после привязки. Резерв на сервере уже можно выдать.",
         held: "У этого игрока уже есть слот.",
         taken: "Этот слот уже выдан.",
         gone: "Слот или игрок уже изменились. Обновите страницу.",
@@ -449,11 +448,11 @@ import Base from "../layouts/Base.astro";
             flash("Выберите участника в списке.");
             return;
           }
-          if (option?.dataset.discord === "0") {
-            flash("У этого игрока нет привязки Discord на сайте. VIP не выдастся — пусть привяжет Discord в профиле fob-wd.ru.");
-            return;
-          }
-          if (!window.confirm(`Выдать VIP-слот игроку ${who}?\n\nСистема сама выдаст роль Спонсор в Discord.\nСменить носителя можно будет через 24 часа.`)) return;
+          const linked = option?.dataset.discord !== "0";
+          const ask = linked
+            ? `Выдать VIP-слот игроку ${who}?\n\nРезерв на сервере и роль Спонсор появятся в течение минуты.\nСменить носителя можно будет через 24 часа.`
+            : `Выдать VIP-слот игроку ${who}?\n\nDiscord не привязан: резерв на сервере всё равно появится.\nРоль Спонсор придёт, когда игрок привяжет Discord в профиле.\nСменить носителя можно будет через 24 часа.`;
+          if (!window.confirm(ask)) return;
           button.disabled = true;
           flash("Выдаём слот…", true);
           try {
@@ -472,7 +471,9 @@ import Base from "../layouts/Base.astro";
               button.disabled = false;
               return;
             }
-            flash("VIP выдан. Роль Спонсор появится в Discord в течение минуты.", true);
+            flash(linked
+              ? "VIP выдан. Резерв и роль Спонсор появятся в течение минуты."
+              : "VIP выдан. Резерв на сервере — в течение минуты. Роль в Discord — после привязки.", true);
             location.reload();
           } catch {
             flash("Сеть или сайт не ответили. Обновите страницу и попробуйте ещё раз.");
@@ -483,7 +484,7 @@ import Base from "../layouts/Base.astro";
       document.querySelectorAll<HTMLButtonElement>("[data-clear-slot]").forEach((button) => {
         button.addEventListener("click", async () => {
           const note = document.querySelector("#squad-note")!;
-          if (!window.confirm("Снять VIP с этого игрока? Слот снова станет свободным. Новый носитель — только через 24 часа после прошлой выдачи.")) return;
+          if (!window.confirm("Снять VIP с этого игрока? Слот снова станет свободным, резерв на сервере тоже снимется. Новый носитель — только через 24 часа после прошлой выдачи.")) return;
           const sent = await fetch(`/api/squads/${id}/slots/${button.dataset.clearSlot}/clear`, { method: "POST" });
           const body = await sent.json().catch(() => ({}));
           if (sent.status === 401) {

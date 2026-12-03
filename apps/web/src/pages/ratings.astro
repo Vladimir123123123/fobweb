@@ -58,9 +58,15 @@ import Base from "../layouts/Base.astro";
           <th title="Последняя фракция на сервере">Фр</th>
         </tr>
       </thead>
-      <tbody id="rows"></tbody>
+      <tbody id="rows">
+        <tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>
+        <tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>
+        <tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>
+        <tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>
+      </tbody>
     </table>
   </div>
+  <p class="ladder-more"><button class="btn-outline small" id="more" type="button" hidden>Дальше</button></p>
   <section class="season-archive">
     <p class="eyebrow">Сезон 2 · навсегда</p>
     <h2>Итоги</h2>
@@ -97,10 +103,11 @@ import Base from "../layouts/Base.astro";
     const tag = String(player.squad_tag ?? "").trim();
     return tag ? `[${tag}] ${base}` : base;
   }
-  function face(player: Record<string, string | number | null>) {
+  function face(player: Record<string, string | number | null>, size = 36) {
     const name = displayName(player);
     const portrait = typeof player.avatar === "string" && player.avatar.startsWith("https://") ? player.avatar : "";
-    return `<span class="ring">${portrait ? `<img src="${esc(portrait)}" alt="" />` : `<span>${esc(name.slice(0, 1))}</span>`}</span>`;
+    const loading = size > 40 ? "eager" : "lazy";
+    return `<span class="ring">${portrait ? `<img src="${esc(portrait)}" alt="" width="${size}" height="${size}" loading="${loading}" decoding="async" />` : `<span>${esc(name.slice(0, 1))}</span>`}</span>`;
   }
   function statText(player: Record<string, string | number | null>, key: string) {
     const raw = player[fields[key]];
@@ -112,10 +119,53 @@ import Base from "../layouts/Base.astro";
     }
     return num(raw);
   }
-  async function load() {
-    const response = await fetch(`/api/ratings?sort=${sort.value}&q=${encodeURIComponent(q.value)}`);
+  const PAGE = 40;
+  let offset = 0;
+  let hasMore = false;
+  let tail: Promise<void> = Promise.resolve();
+  const moreBtn = document.querySelector<HTMLButtonElement>("#more");
+  const skeleton = `<tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>`.repeat(5);
+  const moreKeys = new Set(["cash", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot"]);
+  type Player = Record<string, string | number | null>;
+  function eloText(player: Player) {
+    const base = num(player.elo_rating);
+    if (sort.value !== "elo" || player.active_days == null) return base;
+    const days = Math.max(0, Math.trunc(Number(player.active_days) || 0));
+    return `${base} · ${days}д`;
+  }
+  function rowHtml(player: Player, place: number, ranked: boolean, hot: number) {
+    const name = displayName(player);
+    const tier = ranked ? tierOf(place) : "";
+    const stats = ["level", "xp", "value", "cash", "gold", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot", "kills", "deaths", "kd"];
+    const rawFaction = String(player.server_faction ?? "").trim();
+    const faction = /lone|star|valk|mant/i.test(rawFaction) ? rawFaction : "";
+    return `
+      <tr class="${tier}" id="p-${player.steam_id}">
+        <td class="place">${place}</td>
+        <td class="who-cell"><a class="who ${tier}" href="/p?id=${player.steam_id}">${face(player, 36)}<span class="name">${esc(name)}</span></a><a class="go" href="/p?id=${player.steam_id}" tabindex="-1" aria-hidden="true">Профиль</a></td>
+        <td class="${hot === 3 ? "hot" : ""}">${eloText(player)}</td>
+        <td>${num(player.elo_level)}</td>
+        ${stats.map((key) => {
+          const col = columns[key];
+          return `<td class="${col === hot ? "hot" : ""}${moreKeys.has(key) ? " col-more" : ""}">${statText(player, key)}</td>`;
+        }).join("")}
+        <td>${faction ? esc(faction) : "—"}</td>
+      </tr>`;
+  }
+  async function paint(fresh: boolean) {
+    if (fresh) {
+      offset = 0;
+      rows.innerHTML = skeleton;
+      podium.dataset.n = "0";
+      podium.innerHTML = "";
+      if (moreBtn) moreBtn.hidden = true;
+    }
+    const response = await fetch(`/api/ratings?sort=${encodeURIComponent(sort.value)}&q=${encodeURIComponent(q.value)}&offset=${offset}&limit=${PAGE}`);
     if (!response.ok) {
-      note.textContent = "Рейтинг сейчас не открывается.";
+      if (fresh) {
+        rows.innerHTML = "";
+        note.textContent = "Рейтинг сейчас не открывается.";
+      }
       return;
     }
     const data = await response.json();
@@ -140,53 +190,55 @@ import Base from "../layouts/Base.astro";
               : "";
     const seasonLabel = document.querySelector("#season-label");
     if (seasonLabel && data.season) seasonLabel.textContent = `сезон ${data.season}`;
-    note.textContent = [rewardNote, syncNote].filter(Boolean).join(" ")
-      || `Сезон ${data.season}. В списке ${data.players.length}. ELO — по победам на сервере FOB; ур. — уровень ELO (1–40).`;
+    const players = data.players as Player[];
+    const total = Number(data.total ?? players.length);
     const ranked = q.value.trim() === "";
     const hot = columns[sort.value] ?? 3;
-    document.querySelectorAll<HTMLTableCellElement>(".ladder th").forEach((cell, index) => {
-      cell.classList.toggle("hot", index + 1 === hot);
-    });
-    const players = data.players as Array<Record<string, string | number | null>>;
-    podium.dataset.n = ranked && players.length ? String(Math.min(players.length, 3)) : "0";
-    podium.innerHTML = ranked ? players.slice(0, 3).map((player, index) => {
-      const place = index + 1;
-      const name = displayName(player);
-      const crown = place === 1 ? `<span class="pod-crown" aria-hidden="true">♛</span>` : "";
-      const eloLine = player.elo_rating != null
-        ? `${num(player.elo_rating)} · ур. ${num(player.elo_level)}`
-        : statText(player, sort.value);
-      const eloSmall = sort.value === "elo" ? "ELO" : (labels[sort.value] ?? "");
-      return `<a class="pod pod-${place} ${tierOf(place)}" href="/p?id=${player.steam_id}" style="--i:${place === 1 ? 0 : place}">
-        ${crown}
-        <em>${place}</em>
-        ${face(player)}
-        <strong>${esc(name)}</strong>
-        <b>${sort.value === "elo" ? eloLine : statText(player, sort.value)}</b>
-        <small>${eloSmall}</small>
-      </a>`;
-    }).join("") : "";
-    const moreKeys = new Set(["cash", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot"]);
-    rows.innerHTML = players.map((player, index) => {
-      const place = index + 1;
-      const name = displayName(player);
-      const tier = ranked ? tierOf(place) : "";
-      const stats = ["level", "xp", "value", "cash", "gold", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot", "kills", "deaths", "kd"];
-      const rawFaction = String(player.server_faction ?? "").trim();
-      const faction = /lone|star|valk|mant/i.test(rawFaction) ? rawFaction : "";
-      return `
-      <tr class="${tier}" id="p-${player.steam_id}">
-        <td class="place">${place}</td>
-        <td class="who-cell"><a class="who ${tier}" href="/p?id=${player.steam_id}">${face(player)}<span class="name">${esc(name)}</span></a><a class="go" href="/p?id=${player.steam_id}" tabindex="-1" aria-hidden="true">Профиль</a></td>
-        <td class="${hot === 3 ? "hot" : ""}">${num(player.elo_rating)}</td>
-        <td>${num(player.elo_level)}</td>
-        ${stats.map((key) => {
-          const col = columns[key];
-          return `<td class="${col === hot ? "hot" : ""}${moreKeys.has(key) ? " col-more" : ""}">${statText(player, key)}</td>`;
-        }).join("")}
-        <td>${faction ? esc(faction) : "—"}</td>
-      </tr>`;
-    }).join("") || `<tr><td colspan="20">Пока никого нет. Строка появится после снимка карьеры или игры на нашем сервере.</td></tr>`;
+    const start = offset;
+    if (fresh) {
+      const placeNote = sort.value === "elo"
+        ? "Место по ELO учитывает дни на сервере за 14 дней: при близком рейтинге выше тот, кто играет чаще. Цифра — ELO, рядом дни."
+        : "ELO — по победам на сервере FOB; ур. — уровень ELO (1–40).";
+      note.textContent = [`Сезон ${data.season}. В списке ${total}.`, rewardNote, syncNote, placeNote].filter(Boolean).join(" ");
+      document.querySelectorAll<HTMLTableCellElement>(".ladder th").forEach((cell, index) => {
+        cell.classList.toggle("hot", index + 1 === hot);
+      });
+      podium.dataset.n = ranked && players.length ? String(Math.min(players.length, 3)) : "0";
+      podium.innerHTML = ranked ? players.slice(0, 3).map((player, index) => {
+        const place = index + 1;
+        const name = displayName(player);
+        const crown = place === 1 ? `<span class="pod-crown" aria-hidden="true">♛</span>` : "";
+        const eloLine = player.elo_rating != null
+          ? `${eloText(player)} · ур. ${num(player.elo_level)}`
+          : statText(player, sort.value);
+        const eloSmall = sort.value === "elo" ? "ELO · дни за 2 нед." : (labels[sort.value] ?? "");
+        return `<a class="pod pod-${place} ${tierOf(place)}" href="/p?id=${player.steam_id}" style="--i:${place === 1 ? 0 : place}">
+          ${crown}
+          <em>${place}</em>
+          ${face(player, place === 1 ? 88 : 72)}
+          <strong>${esc(name)}</strong>
+          <b>${sort.value === "elo" ? eloLine : statText(player, sort.value)}</b>
+          <small>${eloSmall}</small>
+        </a>`;
+      }).join("") : "";
+      rows.innerHTML = players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot)).join("")
+        || `<tr><td colspan="20">Пока никого нет. Строка появится после снимка карьеры или игры на нашем сервере.</td></tr>`;
+    } else if (players.length) {
+      rows.insertAdjacentHTML("beforeend", players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot)).join(""));
+    }
+    offset = start + players.length;
+    hasMore = Boolean(data.hasMore);
+    if (moreBtn) {
+      moreBtn.hidden = !hasMore;
+      moreBtn.disabled = false;
+      moreBtn.textContent = "Дальше";
+    }
+  }
+  function load(reset: boolean | Event = true) {
+    const fresh = reset !== false;
+    const job = tail.then(() => paint(fresh));
+    tail = job.then(() => undefined, () => undefined);
+    return job;
   }
   document.querySelector("#cols-more")?.addEventListener("click", (event) => {
     const button = event.currentTarget as HTMLButtonElement;
@@ -208,10 +260,9 @@ import Base from "../layouts/Base.astro";
       location.href = "/auth/steam?next=/ratings";
       return;
     }
-    if (q.value) {
-      q.value = "";
-      await load();
-    }
+    q.value = "";
+    await load(true);
+    for (let step = 0; step < 6 && !document.getElementById(`p-${id}`) && hasMore; step += 1) await load(false);
     const row = document.getElementById(`p-${id}`);
     if (!row) {
       note.textContent = "Тебя нет в этом списке: профиль скрыт или ещё без входа.";
@@ -221,7 +272,13 @@ import Base from "../layouts/Base.astro";
     row.classList.add("is-me");
     row.scrollIntoView({ block: "center" });
   });
-  load();
+  moreBtn?.addEventListener("click", () => { void load(false); });
+  if (moreBtn && "IntersectionObserver" in window) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && hasMore) void load(false);
+    }, { rootMargin: "480px" }).observe(moreBtn);
+  }
+  void load(true);
   const waitParams = new URLSearchParams(location.search);
   if (waitParams.get("sync") === "wait") {
     note.textContent = "Обновляем статистику. Не закрывай вкладку.";

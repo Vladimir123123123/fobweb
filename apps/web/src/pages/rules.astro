@@ -1,54 +1,108 @@
 ---
 import Base from "../layouts/Base.astro";
+import { PHASES, phaseForDate, formatRuRange, type RulePhase } from "../data/server-rules";
+
+const nowPhase = phaseForDate();
+const schedule = PHASES.map((phase) => ({
+  id: phase.id,
+  name: phase.name,
+  range: formatRuRange(phase.from, phase.until),
+  summary: phase.summary,
+  current: phase.id === nowPhase.id,
+}));
+
+function markText(item: RulePhase["banWeapons"][number]) {
+  let html = item.text;
+  for (const mark of item.hi ?? []) html = html.replaceAll(mark, `<b class="hi">${mark}</b>`);
+  return html;
+}
+
+function renderCards(items: RulePhase["banWeapons"], tone: "deny" | "allow") {
+  if (!items.length) {
+    return `<p class="note">В этом списке пусто.</p>`;
+  }
+  return `<div class="rule-cards">${items.map((item) => {
+    const icon = item.icon && /^[a-z0-9_]+\.webp$/.test(item.icon)
+      ? `<img src="/art/${item.icon}" alt="" width="120" height="64" />`
+      : `<span class="rule-mark">${tone === "deny" ? "Нет" : "Да"}</span>`;
+    return `<article class="rule-card ${tone}">${icon}<p>${markText(item)}</p></article>`;
+  }).join("")}</div>`;
+}
+
+const phasesJson = JSON.stringify(
+  PHASES.map((phase) => ({
+    id: phase.id,
+    title: phase.title,
+    name: phase.name,
+    summary: phase.summary,
+    from: phase.from,
+    until: phase.until,
+    range: formatRuRange(phase.from, phase.until),
+    banWeapons: renderCards(phase.banWeapons, "deny"),
+    banVehicles: renderCards(phase.banVehicles, "deny"),
+    allowWeapons: renderCards(phase.allowWeapons, "allow"),
+    allowVehicles: renderCards(phase.allowVehicles, "allow"),
+    emptyBans: phase.banWeapons.length === 0 && phase.banVehicles.length === 0,
+  })),
+);
 ---
-<Base title="Правила сервера — FOB WARDOGS" description="FOB #1 Phase 2: без снайперок и DMR, без SPH-2 и Havoc. Танки и MGL разрешены. Как в MOTD.">
+<Base
+  title="Правила сервера — FOB WARDOGS"
+  description={`${nowPhase.title}. Этапы сезона: infantry → restricted → snipers → full open.`}
+>
   <article class="legal rules-page">
-    <p class="eyebrow">FOB #1 · Phase 2 · Restricted Combat 50/50</p>
+    <p class="eyebrow" id="rules-eyebrow">{nowPhase.title}</p>
     <h1>Правила сервера</h1>
-    <p class="lead">
+    <p class="lead" id="rules-lead">
       Как в MOTD на сервере. Без читов и расизма. Чат — <b class="hi">English</b>. Играйте в команде.
-      Гранаты и MGL <b class="hi">можно</b>. Запрещены снайперки / DMR, САУ SPH-2 и ударный Havoc.
+      Сейчас: <b class="hi" id="rules-summary">{nowPhase.summary}</b>
     </p>
 
-    <details class="rule-acc" open>
-      <summary>Запрещено</summary>
-      <h3>Оружие</h3>
-      <ul>
-        <li>Снайперки (Snipers)</li>
-        <li>Marksman / DMR</li>
-      </ul>
-      <h3>Техника</h3>
-      <ul>
-        <li>САУ <b class="hi">SPH-2</b> (артиллерия)</li>
-        <li>Ударный вертолёт <b class="hi">Havoc</b></li>
-        <li>Миниганы на <b class="hi">AH-6</b> / <b class="hi">Lakota</b></li>
-      </ul>
+    <section class="phase-board" aria-label="Этапы сезона">
+      <div class="hall-head">
+        <h2>Этапы сезона</h2>
+        <p class="note">Сейчас действует этап 1. Старт следующих этапов — когда объявим (дата не определена).</p>
+      </div>
+      <ol class="phase-track" id="phase-track">
+        {schedule.map((phase) => (
+          <li class:list={["phase-step", { on: phase.current }]} data-phase={phase.id}>
+            <span class="phase-num">{phase.id}</span>
+            <div>
+              <b>{phase.name}</b>
+              <small>{phase.range}</small>
+              <em>{phase.summary}</em>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+
+    <details class="rule-acc" open id="ban-box">
+      <summary>Запрещено <span class="phase-chip" id="ban-chip">этап {nowPhase.id}</span></summary>
+      <div id="ban-body">
+        <h3>Нельзя · оружие</h3>
+        <div set:html={renderCards(nowPhase.banWeapons, "deny")} />
+        <h3>Нельзя · техника</h3>
+        <div set:html={renderCards(nowPhase.banVehicles, "deny")} />
+      </div>
     </details>
 
     <details class="rule-acc" open>
-      <summary>Разрешено</summary>
-      <h3>Оружие</h3>
-      <ul>
-        <li>Автоматы, ПП, пулемёты, дробовики</li>
-        <li>Миномёты <b class="hi">L81</b></li>
-        <li><b class="hi">MGL-40</b></li>
-        <li>Гранаты, C4, мины</li>
-      </ul>
-      <h3>Техника</h3>
-      <ul>
-        <li>Танки: <b class="hi">L2A6</b>, <b class="hi">T-72B3</b></li>
-        <li>Зенитки: <b class="hi">Gepard</b> / Flakpanzer</li>
-        <li>Транспорт: <b class="hi">Lakota</b>, <b class="hi">Littlebird</b> (без миниганов)</li>
-        <li><b class="hi">Humvee</b>, <b class="hi">Ural</b>, БТР <b class="hi">M113</b></li>
-      </ul>
+      <summary>Можно</summary>
+      <div id="allow-body">
+        <h3>Можно · оружие</h3>
+        <div set:html={renderCards(nowPhase.allowWeapons, "allow")} />
+        <h3>Можно · техника</h3>
+        <div set:html={renderCards(nowPhase.allowVehicles, "allow")} />
+      </div>
     </details>
 
     <details class="rule-acc">
       <summary>Страйки (killfeed)</summary>
       <ul>
-        <li>Убийство <b class="hi">запрещённым</b> оружием / техникой = 1 страйк.</li>
+        <li>Убийство <b class="hi">запрещённым на текущем этапе</b> оружием / техникой = 1 страйк.</li>
         <li>Мультикилл одной атакой = <b class="hi">1 страйк</b>, не по числу жертв.</li>
-        <li>Гранаты разрешены — кидать по врагам можно.</li>
+        <li>Гранаты разрешены на всех этапах (если не запрещены иначе) — кидать по врагам можно.</li>
       </ul>
     </details>
 
@@ -73,8 +127,7 @@ import Base from "../layouts/Base.astro";
           <tr><th>Нарушение</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr>
         </thead>
         <tbody>
-          <tr><td>Снайпер / DMR</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
-          <tr><td>SPH-2 / Havoc / миниган</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
+          <tr><td>Запрет текущего этапа</td><td>кик</td><td>бан 1 д</td><td>бан 7 д</td><td>перм</td></tr>
           <tr><td>Оскорбления / токсик</td><td>варн</td><td>мут 1 ч</td><td>мут 24 ч</td><td>бан 3–7 д</td></tr>
           <tr><td>Ложный донос</td><td>бан 7 д</td><td>перм</td><td>—</td><td>—</td></tr>
           <tr><td>Читы / расизм</td><td>перм</td><td>—</td><td>—</td><td>—</td></tr>
@@ -86,8 +139,116 @@ import Base from "../layouts/Base.astro";
   </article>
 </Base>
 
+<script define:vars={{ phasesJson }}>
+  const phases = JSON.parse(phasesJson);
+
+  function mskDay() {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Moscow",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    return `${y}-${m}-${d}`;
+  }
+
+  function currentPhase() {
+    const day = mskDay();
+    return (
+      phases.find((phase) => phase.from && phase.until && day >= phase.from && day <= phase.until) ||
+      phases[0]
+    );
+  }
+
+  function paint() {
+    const phase = currentPhase();
+    const eyebrow = document.querySelector("#rules-eyebrow");
+    const summary = document.querySelector("#rules-summary");
+    const chip = document.querySelector("#ban-chip");
+    const banBody = document.querySelector("#ban-body");
+    const allowBody = document.querySelector("#allow-body");
+    if (eyebrow) eyebrow.textContent = phase.title;
+    if (summary) summary.textContent = phase.summary;
+    if (chip) chip.textContent = `этап ${phase.id}`;
+    document.querySelectorAll(".phase-step").forEach((node) => {
+      node.classList.toggle("on", Number(node.getAttribute("data-phase")) === phase.id);
+    });
+    if (banBody) {
+      if (phase.emptyBans) {
+        banBody.innerHTML = `<p class="note">На этом этапе отдельных запретов по оружию и технике нет. Остаются общие правила сервера.</p>`;
+      } else {
+        banBody.innerHTML = `<h3>Нельзя · оружие</h3>${phase.banWeapons}<h3>Нельзя · техника</h3>${phase.banVehicles}`;
+      }
+    }
+    if (allowBody) {
+      allowBody.innerHTML = `<h3>Можно · оружие</h3>${phase.allowWeapons}<h3>Можно · техника</h3>${phase.allowVehicles}`;
+    }
+  }
+
+  paint();
+</script>
+
 <style>
   .rules-page .lead { max-width: 62ch; color: #a1a1aa; font-size: 15px; line-height: 1.55; }
+  .phase-board {
+    margin: 18px 0 8px;
+    padding: 14px 16px 16px;
+    border: 1px solid rgba(239, 170, 24, 0.35);
+    background: #101410;
+    border-radius: 16px;
+  }
+  .phase-board .hall-head { margin-bottom: 12px; }
+  .phase-board h2 { margin: 0 0 4px; font-size: 1.05rem; }
+  .phase-board .note { margin: 0; color: #a1a1aa; font-size: 0.88rem; }
+  .phase-track {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .phase-step {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    gap: 10px;
+    align-items: start;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: #0c0e0d;
+  }
+  .phase-step.on {
+    border-color: rgba(239, 170, 24, 0.55);
+    background: rgba(239, 170, 24, 0.08);
+  }
+  .phase-num {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    color: #0a0a0a;
+    background: #5a5a5a;
+  }
+  .phase-step.on .phase-num { background: #ffc107; }
+  .phase-step b { display: block; color: #fff; font-size: 0.95rem; }
+  .phase-step small { display: block; color: #ffc107; font-size: 0.8rem; margin: 2px 0 4px; }
+  .phase-step em { display: block; color: #a1a1aa; font-style: normal; font-size: 0.86rem; }
+  .phase-chip {
+    float: none;
+    margin-left: 8px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: #ffc107;
+    border: 1px solid rgba(255, 193, 7, 0.4);
+    border-radius: 999px;
+    padding: 2px 8px;
+    vertical-align: middle;
+  }
   .rule-acc {
     background: rgba(255,255,255,0.03);
     border: 1px solid rgba(255,255,255,0.1);
@@ -121,4 +282,5 @@ import Base from "../layouts/Base.astro";
   .rules-page table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
   .rules-page th, .rules-page td { border: 1px solid rgba(255,255,255,0.1); padding: 0.45rem 0.55rem; text-align: left; }
   .rules-page th { color: #ffc107; }
+  .note { color: #a1a1aa; }
 </style>

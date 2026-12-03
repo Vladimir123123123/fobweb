@@ -1,23 +1,24 @@
 ---
 import Base from "../layouts/Base.astro";
+import { phaseForDate } from "../data/server-rules";
 const season = import.meta.env.GAME_SEASON ?? "03";
+const phase = phaseForDate();
 ---
-<Base title="FOB — сервер WARDOGS СНГ, 50 на 50" description="Сервер FOB #1 Phase 2: 50 на 50, RU/EU, без снайперов/DMR, без SPH-2/Havoc. Танки и MGL можно. Рейтинг и сквады.">
+<Base title="FOB — сервер WARDOGS СНГ, 50 на 50" description={`Сервер FOB #1: ${phase.summary} Рейтинг и сквады.`}>
   <div class="home-hero">
   <section class="stage">
-    <img class="stage-photo" id="battle-map" src="/brand/maps/ozeti.webp" alt="" />
-    <canvas class="battle" id="battle"></canvas>
+    <img class="stage-photo" id="battle-map" src="/brand/maps/ozeti-1440.webp" srcset="/brand/maps/ozeti-960.webp 960w, /brand/maps/ozeti-1440.webp 1440w" sizes="100vw" alt="" width="1440" height="1440" decoding="async" fetchpriority="high" />
   </section>
     <div class="stage-copy">
-      <img class="stage-op" src="/brand/operators/valk.webp" alt="" width="340" height="470" decoding="async" />
-      <p class="eyebrow">FOB · сезон {season} · Phase 2 · 50/50</p>
+      <img class="stage-op" src="/brand/operators/valk-480.webp" srcset="/brand/operators/valk-480.webp 480w, /brand/operators/valk.webp 636w" sizes="(max-width: 800px) 42vw, 340px" alt="" width="340" height="574" decoding="async" />
+      <p class="eyebrow">FOB · сезон {season} · этап {phase.id} · 50/50</p>
       <h1>WARDOGS</h1>
       <p class="stage-kicker">Tactical All Out Warfare</p>
       <div class="row hero-cta">
         <a class="btn-primary home-join" href="/join?go=1">Зайти на сервер</a>
         <a class="btn-ghost" href="/squads">Найти своих</a>
       </div>
-      <p class="stage-line">RU/EU · Phase 2 · без sniper/DMR · без SPH-2/Havoc · рейтинг и сквады</p>
+      <p class="stage-line">RU/EU · {phase.summary} · <a href="/rules">правила</a></p>
     </div>
   </div>
   <section class="ad-feed glass-card" id="ad-feed" aria-label="Реклама сквадов">
@@ -62,8 +63,20 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       <p class="note" id="promo-note"></p>
     </form>
   </dialog>
+  <aside class="logo-nudge glass-card" id="logo-nudge" hidden>
+    <p id="logo-nudge-text">У сквада нет логотипа. В списке и на баннере стоит заглушка.</p>
+    <a class="btn-outline small" id="logo-nudge-link" href="/squads">Загрузить логотип</a>
+  </aside>
   <div class="home-board">
     <div class="home-main">
+      <section class="reward-card" id="reward-card" hidden>
+        <div>
+          <p class="eyebrow">Квест выполнен</p>
+          <h2>Заберите награду</h2>
+          <p id="reward-copy"></p>
+        </div>
+        <button class="btn-primary small" type="button" id="reward-claim">Забрать награду</button>
+      </section>
       <section class="glass-card server-card" id="live-server">
         <div>
           <p class="eyebrow">Сервер</p>
@@ -86,7 +99,7 @@ const season = import.meta.env.GAME_SEASON ?? "03";
           <p class="eyebrow">Топ игроков</p>
           <a class="top-link" href="/ratings">Весь рейтинг</a>
         </div>
-        <div id="top-list"><p class="note">Загрузка…</p></div>
+        <div id="top-list" class="skel" aria-busy="true"><i></i><i></i><i></i><i></i></div>
       </section>
       <section class="glass-card on-air" id="on-air">
         <p class="eyebrow">В эфире</p>
@@ -94,17 +107,32 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       </section>
     </div>
     <aside class="home-side">
-      <section class="glass-card discord-card" id="discord-card" aria-label="Discord сервера">
+      <section class="glass-card discord-card" id="discord-card" aria-label="Discord FOB WARDOGS RU | СНГ">
+        <div class="discord-splash" aria-hidden="true">
+          <img src="/brand/discord/splash.webp" alt="" width="512" height="288" loading="lazy" decoding="async" />
+        </div>
         <div class="discord-head">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A18.6 18.6 0 0 0 15.7 3l-.2.4a17 17 0 0 1 4 1.9 15.5 15.5 0 0 0-13.9 0 17 17 0 0 1 4-1.9L9.4 3a18.6 18.6 0 0 0-4.7 1.4C1.7 8.8.9 13.1 1.3 17.3a18.7 18.7 0 0 0 5.7 2.9l1.2-2a12 12 0 0 1-1.9-.9l.5-.4a13.3 13.3 0 0 0 11.4 0l.5.4c-.6.4-1.2.7-1.9.9l1.2 2a18.7 18.7 0 0 0 5.7-2.9c.5-4.9-.8-9.1-3.4-12.9ZM8.5 14.7c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2Zm7 0c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2Z"/></svg>
+          <img class="discord-icon" src="/brand/discord/icon.webp" alt="" width="56" height="56" loading="lazy" decoding="async" />
           <div>
-            <strong id="discord-name">Discord FOB</strong>
-            <small id="discord-online">сообщество</small>
+            <strong id="discord-name">FOB WARDOGS RU | СНГ</strong>
+            <p class="discord-tag">Русскоязычный сервер WARDOGS 50/50. Командная игра, адекватное комьюнити и сборы на катки.</p>
           </div>
         </div>
+        <div class="discord-stats" aria-label="Статистика Discord">
+          <span><b id="discord-online">—</b> онлайн</span>
+          <span><b id="discord-members-count">1 385</b> участников</span>
+        </div>
+        <ul class="discord-points">
+          <li><b>Войс</b> · быстрый поиск тиммейтов</li>
+          <li><b>Тактика</b> · мета, сборки, карты</li>
+          <li><b>Ивенты</b> · вечерние сборы и матчи</li>
+          <li><b>Новички</b> · поможем войти в игру</li>
+        </ul>
+        <p class="discord-about">Без токсичности, политики и криков в микрофон. Собирай отряд и играй в команде.</p>
         <ul class="discord-members" id="discord-members" hidden></ul>
         <ul class="discord-room" id="discord-room" hidden></ul>
-        <a class="btn-discord" id="discord-join" href="https://discord.com/invite/yj424ee6" target="_blank" rel="noopener">Войти в Discord</a>
+        <a class="btn-discord" id="discord-join" href="https://discord.gg/fob" target="_blank" rel="noopener">Присоединиться</a>
+        <a class="discord-discover" href="https://discord.com/servers/fob-wardogs-ru-sng-1387770606589706312" target="_blank" rel="noopener">Страница в Discord Discovery</a>
       </section>
       <section class="glass-card vip-card">
         <p class="eyebrow">Купили VIP</p>
@@ -144,171 +172,16 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       if (liveNote) liveNote.textContent = "В браузере серверов WARDOGS найди это название.";
       syncBattle(data);
     };
-    const battleMap = document.querySelector<HTMLImageElement>("#battle-map");
-    const battle = document.querySelector<HTMLCanvasElement>("#battle");
-    const mapArt = (name: string) => {
-      const key = name.toLowerCase();
-      if (key.includes("ozet") || key.includes("madrid") || key.includes("europe")) return "ozeti";
-      if (key.includes("sabat") || key.includes("moscow") || key.includes("russia")) return "sabatulo";
-      if (key.includes("bakur") || key.includes("kavkaz")) return "bakurani";
-      if (key.includes("zesta") || key.includes("detroit") || key.includes("america")) return "zestafona";
-      return "";
-    };
-    const sideIndex = (name: string) => {
-      const key = name.toLowerCase();
-      if (key.includes("valk")) return 1;
-      if (key.includes("mant")) return 2;
-      return 0;
-    };
-    type Unit = { u: number; v: number; a: number; side: number; wobble: number };
-    type Tracer = { from: Unit; to: Unit; life: number };
-    const units: Unit[] = [];
-    const tracers: Tracer[] = [];
-    const colors = ["#6ea2ff", "#e23b3b", "#22b84a"];
-    let want = [0, 0, 0];
-    let contact = 0;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const spawn = (side: number): Unit => {
-      const turn = Math.random() * Math.PI * 2;
-      const reach = Math.sqrt(Math.random()) * 0.82;
-      return { u: Math.cos(turn) * reach, v: Math.sin(turn) * reach, a: Math.random() * Math.PI * 2, side, wobble: Math.random() * 6 };
-    };
-    const syncBattle = (data: { map?: string; players?: number; teams?: Array<{ name?: string; players?: unknown[] }> }) => {
-      const art = mapArt(String(data.map || ""));
-      if (battleMap && art) {
-        const next = `/brand/maps/${art}.webp`;
-        if (!battleMap.src.endsWith(next)) battleMap.src = next;
-      }
-      const teams = Array.isArray(data.teams) ? data.teams : [];
-      const next = [0, 0, 0];
-      const online = Math.max(0, Math.min(100, Number(data.players) || 0));
-      if (teams.length) {
-        const listed = teams.reduce((sum, team) => sum + (team.players?.length || 0), 0);
-        for (const team of teams) {
-          const share = listed ? (team.players?.length || 0) / listed : 1 / teams.length;
-          next[sideIndex(String(team.name || ""))] += Math.round(online * share);
-        }
-      } else if (online) {
-        next[0] = Math.ceil(online / 2);
-        next[1] = online - next[0];
-      }
-      const sum = next[0] + next[1] + next[2];
-      if (sum > online && online > 0) next[next.indexOf(Math.max(...next))] -= sum - online;
-      want = next;
-      if (still) drawBattle();
-    };
-    const fitBattle = () => {
-      if (!battle) return;
-      const box = battle.getBoundingClientRect();
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      battle.width = Math.max(1, Math.round(box.width * ratio));
-      battle.height = Math.max(1, Math.round(box.height * ratio));
-    };
-    const drawBattle = () => {
-      if (!battle) return;
-      const ctx = battle.getContext("2d");
-      if (!ctx) return;
-      const w = battle.width;
-      const h = battle.height;
-      const narrow = w < h * 1.15;
-      const cx = w * (narrow ? 0.62 : 0.68);
-      const cy = h * (narrow ? 0.2 : 0.42);
-      const rx = narrow ? w * 0.3 : Math.min(w * 0.24, h * 0.38);
-      const ry = h * (narrow ? 0.14 : 0.26);
-      const size = Math.max(6, w / 180);
-      ctx.clearRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(239, 170, 24, 0.7)";
-      ctx.lineWidth = Math.max(1.5, size / 5);
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.45;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx * 0.62, ry * 0.62, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      for (const tracer of tracers) {
-        ctx.strokeStyle = "rgba(244, 241, 232, 0.55)";
-        ctx.beginPath();
-        ctx.moveTo(cx + tracer.from.u * rx, cy + tracer.from.v * ry);
-        ctx.lineTo(cx + tracer.to.u * rx, cy + tracer.to.v * ry);
-        ctx.stroke();
-      }
-      for (const unit of units) {
-        ctx.save();
-        ctx.translate(cx + unit.u * rx, cy + unit.v * ry);
-        ctx.rotate(unit.a);
-        ctx.beginPath();
-        ctx.moveTo(size, 0);
-        ctx.lineTo(-size * 0.7, size * 0.5);
-        ctx.lineTo(-size * 0.7, -size * 0.5);
-        ctx.closePath();
-        ctx.fillStyle = colors[unit.side] ?? colors[0];
-        ctx.fill();
-        ctx.restore();
-      }
-    };
-    const moveBattle = (dt: number) => {
-      for (let side = 0; side < 3; side += 1) {
-        const have = units.filter((unit) => unit.side === side).length;
-        if (have < want[side]) {
-          for (let i = have; i < want[side]; i += 1) units.push(spawn(side));
-        } else if (have > want[side]) {
-          let extra = have - want[side];
-          for (let i = units.length - 1; i >= 0 && extra > 0; i -= 1) {
-            if (units[i].side !== side) continue;
-            units.splice(i, 1);
-            extra -= 1;
-          }
-        }
-      }
-      for (const unit of units) {
-        unit.wobble += dt;
-        unit.a += Math.sin(unit.wobble) * dt * 0.55;
-        unit.u += Math.cos(unit.a) * dt * 0.05;
-        unit.v += Math.sin(unit.a) * dt * 0.05;
-        if (unit.u * unit.u + unit.v * unit.v > 0.9) unit.a = Math.atan2(-unit.v, -unit.u) + (Math.random() - 0.5);
-      }
-      for (let i = tracers.length - 1; i >= 0; i -= 1) {
-        tracers[i].life -= dt;
-        if (tracers[i].life <= 0) tracers.splice(i, 1);
-      }
-      contact += dt;
-      if (contact > 2.4 && tracers.length < 3) {
-        contact = 0;
-        const red = units.filter((unit) => unit.side === 1);
-        const other = units.filter((unit) => unit.side !== 1);
-        if (red.length && other.length) {
-          const from = red[Math.floor(Math.random() * red.length)];
-          const to = other[Math.floor(Math.random() * other.length)];
-          const dx = from.u - to.u;
-          const dy = from.v - to.v;
-          if (dx * dx + dy * dy < 0.35) tracers.push({ from, to, life: 0.35 });
-        }
-      }
-      drawBattle();
-    };
-    if (battle) {
-      fitBattle();
-      new ResizeObserver(fitBattle).observe(battle);
-      if (!still) {
-        let last = performance.now();
-        const frame = (now: number) => {
-          const dt = Math.min(0.05, (now - last) / 1000);
-          last = now;
-          moveBattle(dt);
-          requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
-      }
-    }
+    const syncBattle = (_data: { map?: string }) => {};
     const topList = document.querySelector("#top-list");
     const pullTop = async () => {
       if (!topList) return;
       try {
-        const response = await fetch("/api/ratings?sort=elo");
+        const response = await fetch("/api/ratings?sort=elo&limit=8");
         if (!response.ok) throw new Error("api");
-        const data = await response.json() as { players?: Array<{ steam_id?: string; persona?: string; squad_tag?: string; elo_rating?: number; elo_level?: number }> };
+        const data = await response.json() as { players?: Array<{ steam_id?: string; persona?: string; squad_tag?: string; elo_rating?: number; elo_level?: number; active_days?: number }> };
+        topList.classList.remove("skel");
+        topList.removeAttribute("aria-busy");
         const rows = Array.isArray(data.players) ? data.players.slice(0, 8) : [];
         const esc = (value: string) => value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
         topList.innerHTML = rows.length
@@ -319,13 +192,16 @@ const season = import.meta.env.GAME_SEASON ?? "03";
             const who = /^\d{17}$/.test(id) ? `<a href="/p?id=${id}">${name}</a>` : name;
             const elo = row.elo_rating != null ? Math.round(Number(row.elo_rating)) : null;
             const level = row.elo_level != null ? Number(row.elo_level) : null;
+            const days = row.active_days != null ? Math.max(0, Math.trunc(Number(row.active_days) || 0)) : null;
             const score = elo != null
-              ? `ELO ${elo}${level != null ? ` · ур. ${level}` : ""}`
+              ? `ELO ${elo}${level != null ? ` · ур. ${level}` : ""}${days != null ? ` · ${days} дн.` : ""}`
               : "ELO —";
             return `<li><b>${i + 1}</b><span>${who}${tag}</span><em>${score}</em></li>`;
           }).join("")}</ol>`
           : `<p class="note">Пока нет данных. Смотри <a href="/ratings">рейтинг</a>.</p>`;
       } catch {
+        topList.classList.remove("skel");
+        topList.removeAttribute("aria-busy");
         topList.innerHTML = `<p class="note">Не удалось загрузить топ. <a href="/ratings">Открыть рейтинг</a></p>`;
       }
     };
@@ -427,10 +303,10 @@ const season = import.meta.env.GAME_SEASON ?? "03";
         const room = document.querySelector<HTMLElement>("#discord-room");
         const join = document.querySelector<HTMLAnchorElement>("#discord-join");
         if (name && data.name) name.textContent = data.name;
-        if (online) online.textContent = `${Number(data.online) || 0} онлайн`;
+        if (online) online.textContent = String(Number(data.online) || 0);
         if (join && data.invite) join.href = data.invite;
         if (members && data.members?.length) {
-          members.innerHTML = data.members.map((row) => `<li data-s="${escSide(row.status)}" title="${escSide(row.name)}">${row.avatar ? `<img src="${escSide(row.avatar)}" alt="" width="30" height="30" loading="lazy" />` : ""}</li>`).join("");
+          members.innerHTML = data.members.slice(0, 16).map((row) => `<li data-s="${escSide(row.status)}" title="${escSide(row.name)}">${row.avatar ? `<img src="${escSide(row.avatar)}" alt="" width="30" height="30" loading="lazy" />` : ""}</li>`).join("");
           members.hidden = false;
         }
         if (room && data.channels?.length) {
@@ -463,15 +339,15 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       if (!adRail) return;
       if (placeBanner && price) placeBanner.textContent = `Разместить баннер · ${price} очков / 7 дн.`;
       if (!ads.length) {
-        adRail.innerHTML = `<p class="note">Лента пока пустая — размести баннер за 600 очков / неделю.</p>`;
+        adRail.innerHTML = `<p class="note">Сейчас баннеров нет. Кнопка выше ставит свой на 7 дней.</p>`;
         return;
       }
       const cards = ads.map((ad) => `
         <a class="ad-card" href="${escSide(ad.href)}" data-ad="${ad.id}">
           <span class="ad-tag">PROMOTED</span>
-          ${ad.image ? `<img src="${escSide(ad.image)}" alt="" />` : `<span class="ad-fallback"></span>`}
+          ${ad.image ? `<img src="${escSide(ad.image)}" alt="" loading="lazy" decoding="async" />` : `<span class="ad-fallback"></span>`}
           <span class="ad-meta">
-            ${ad.logo ? `<img class="ad-logo" src="${escSide(ad.logo)}" alt="" />` : ""}
+            ${ad.logo ? `<img class="ad-logo" src="${escSide(ad.logo)}" alt="" width="36" height="36" loading="lazy" decoding="async" />` : ""}
             <strong>[${escSide(ad.tag)}] ${escSide(ad.name)}</strong>
             <em>${ad.closed ? "набор закрыт" : "Recruiting"}</em>
           </span>
@@ -497,12 +373,13 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       if (applyAdsPayload(early)) return;
       try {
         const response = await fetch("/api/squad-ads");
-        if (!response.ok) return;
+        if (!response.ok) {
+          paintAds([]);
+          return;
+        }
         applyAdsPayload(await response.json());
       } catch {
-        if (adRail && /Загрузка/.test(adRail.textContent || "")) {
-          adRail.innerHTML = `<p class="note">Лента пока пустая — размести баннер за 600 очков / неделю.</p>`;
-        }
+        paintAds([]);
       }
     };
     window.addEventListener("squad-ads-ready", () => {
@@ -599,11 +476,56 @@ const season = import.meta.env.GAME_SEASON ?? "03";
       pullAds();
     });
 
+    const paintSignals = async () => {
+      const nudge = document.querySelector<HTMLElement>("#logo-nudge");
+      const nudgeText = document.querySelector("#logo-nudge-text");
+      const nudgeLink = document.querySelector<HTMLAnchorElement>("#logo-nudge-link");
+      const reward = document.querySelector<HTMLElement>("#reward-card");
+      const rewardCopy = document.querySelector("#reward-copy");
+      const rewardClaim = document.querySelector<HTMLButtonElement>("#reward-claim");
+      try {
+        const response = await fetch("/api/me");
+        if (!response.ok) return;
+        const data = await response.json() as {
+          squadLogo?: { id?: number; tag?: string } | null;
+          reward?: { count?: number; questId?: number; title?: string; xp?: number; coins?: number } | null;
+        };
+        const logo = data.squadLogo;
+        if (nudge && logo && Number(logo.id) > 0) {
+          if (nudgeText) nudgeText.textContent = `У сквада ${logo.tag ? `[${logo.tag}] ` : ""}нет логотипа. В списке и на баннере стоит заглушка.`;
+          if (nudgeLink) nudgeLink.href = `/squad/?id=${Number(logo.id)}`;
+          nudge.hidden = false;
+        }
+        const prize = data.reward;
+        if (reward && rewardCopy && rewardClaim && prize && Number(prize.questId) > 0) {
+          const xp = Number(prize.xp) || 0;
+          const coins = Number(prize.coins) || 0;
+          rewardCopy.textContent = `${prize.title || "Квест"} · +${xp} опыта · +${coins} очков`;
+          reward.hidden = false;
+          rewardClaim.addEventListener("click", async () => {
+            rewardClaim.disabled = true;
+            const sent = await fetch(`/api/quests/${Number(prize.questId)}/claim`, { method: "POST" });
+            if (sent.ok) {
+              rewardCopy.textContent = "Награда на счёте.";
+              rewardClaim.hidden = true;
+              document.querySelector(".nav-badge")?.remove();
+            } else {
+              rewardClaim.disabled = false;
+              rewardCopy.textContent = "Забрать не получилось. Открой квесты и нажми там.";
+            }
+          });
+        }
+      } catch {
+        // гость или сеть: полоса и награда остаются скрытыми
+      }
+    };
+
     pullServer();
     pullSide();
     pullDiscord();
     pullTop();
     pullAds();
+    paintSignals();
     setInterval(pullServer, 10000);
     setInterval(pullSide, 60000);
     setInterval(pullDiscord, 120000);

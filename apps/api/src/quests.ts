@@ -335,6 +335,27 @@ function latestRun(runs: RunRow[], questId: number) {
   return done;
 }
 
+export async function rewardPing(steamId: string) {
+  if (!/^\d{17}$/.test(steamId)) return null;
+  await settle(steamId);
+  const rows = await sql<Array<{ quest_id: number; title: string; xp: number; coins: number }>>`
+    SELECT r.quest_id, q.title, q.xp, q.coins
+    FROM quest_runs r
+    JOIN quests q ON q.id = r.quest_id
+    WHERE r.steam_id = ${steamId} AND r.status = 'ready'
+    ORDER BY r.id DESC
+  `;
+  const first = rows[0];
+  if (!first) return null;
+  return {
+    count: rows.length,
+    questId: Number(first.quest_id),
+    title: String(first.title || "Квест"),
+    xp: Number(first.xp) || 0,
+    coins: Number(first.coins) || 0,
+  };
+}
+
 export async function publicQuests(steamId: string | null) {
   if (steamId) await settle(steamId);
   const quests = await sql<QuestRow[]>`

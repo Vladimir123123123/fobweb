@@ -414,7 +414,20 @@ import Base from "../layouts/Base.astro";
             </div>
             ${portrait ? `<div class="dossier-op-wrap"><img class="dossier-op" alt="" src="${portrait.replace(".webp", "-480.webp")}" srcset="${portrait.replace(".webp", "-480.webp")} 480w, ${portrait} 640w" sizes="340px" width="340" height="470" decoding="async" /></div>` : ""}
           </header>
+          <dl class="dossier-fold">
+            <div><dt>ELO</dt><dd>${combat?.elo != null ? num(combat.elo) : "—"}</dd></div>
+            <div><dt>Уровень</dt><dd>${combat?.eloLevel != null ? num(combat.eloLevel) : "—"}</dd></div>
+            <div><dt>Дни</dt><dd>${Number.isFinite(Number(profile.activityDays)) ? num(Number(profile.activityDays)) : "—"}<small> / 14</small></dd></div>
+            <div><dt>K/D</dt><dd>${combat?.kd != null && combat.kd !== "" && Number.isFinite(Number(combat.kd)) ? Number(combat.kd).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "—"}</dd></div>
+          </dl>
           ${syncText ? `<p class="note dossier-alert" id="sync-note">${esc(syncText)}</p>` : `<p class="note" id="sync-note"></p>`}
+          <div class="dossier-tabs" role="tablist" aria-label="Разделы досье">
+            <button type="button" data-dossier="overview" aria-selected="true">Обзор</button>
+            <button type="button" data-dossier="matches" aria-selected="false">Матчи</button>
+            <button type="button" data-dossier="classes" aria-selected="false">Классы</button>
+            ${mine ? `<button type="button" data-dossier="settings" aria-selected="false">Настройки</button>` : ""}
+          </div>
+          <div data-dossier-pane="overview">
           <section class="dossier-meters">
             <div><span>Опыт ${shift(latest?.xp as number | null, previous?.xp as number | null)}</span><b>${num(latest?.xp as number | null)}</b></div>
             <div><span>Деньги ${shift(latest?.cash as number | null, previous?.cash as number | null)}</span><b>${money(latest?.cash as number | null)}</b></div>
@@ -473,24 +486,7 @@ import Base from "../layouts/Base.astro";
               }).join("")}
             </div>` : `<p class="note">Оружие, хедшоты и дистанция появятся со следующими убийствами, которые пришлёт сервер.</p>`}
             ${played ? `<p class="note">${played}</p>` : ""}
-          </section>
-          ${matches.length ? `<section class="match-log">
-            <header>
-              <p class="eyebrow">Матчи</p>
-              <p>Сезон · 15+ мин · Nightwatch + наш фид</p>
-            </header>
-            <div class="match-scroll">
-              <table>
-                <thead>
-                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}${matches.some((item) => String(item.server || "").trim()) ? "<th>Сервер</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th>Место</th><th>У</th><th>С</th><th>К/Д</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
-                </thead>
-                <tbody id="match-rows">
-                  ${matchRows(matches)}
-                </tbody>
-              </table>
-            </div>
-            ${matchTotal > matches.length ? `<button class="btn-outline small" id="more-matches" type="button" data-offset="${matches.length}">Ещё матчи</button>` : ""}
-          </section>` : ""}` : ""}
+          </section>` : `<p class="note">Боевой карточки пока нет. Она появится после матчей на сервере.</p>`}
           ${punishments.length ? `<section class="punishments">
             <header>
               <p class="eyebrow">Наказания</p>
@@ -508,6 +504,27 @@ import Base from "../layouts/Base.astro";
               </tbody>
             </table>
           </section>` : ""}
+          </div>
+          <div data-dossier-pane="matches" hidden>
+          ${matches.length ? `<section class="match-log">
+            <header>
+              <p class="eyebrow">Матчи</p>
+              <p>Сезон · 15+ мин · Nightwatch + наш фид</p>
+            </header>
+            <div class="match-scroll">
+              <table>
+                <thead>
+                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}${matches.some((item) => String(item.server || "").trim()) ? "<th>Сервер</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th>Место</th><th>У</th><th>С</th><th>К/Д</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
+                </thead>
+                <tbody id="match-rows">
+                  ${matchRows(matches)}
+                </tbody>
+              </table>
+            </div>
+            ${matchTotal > matches.length ? `<button class="btn-outline small" id="more-matches" type="button" data-offset="${matches.length}">Ещё матчи</button>` : ""}
+          </section>` : `<p class="note">Матчей от 15 минут пока нет.</p>`}
+          </div>
+          <div data-dossier-pane="classes" hidden>
           <section class="dossier-split">
             <div class="panel">
               <p class="eyebrow">Классы</p>
@@ -529,7 +546,8 @@ import Base from "../layouts/Base.astro";
               <p class="note">Последний снимок: ${esc(when(latest?.created_at) || "ещё не было")}. <a href="https://steamcommunity.com/profiles/${id}">Steam</a> · <button class="linkish" id="copy-profile" type="button">Скопировать ссылку</button></p>
             </div>
           </section>
-          ${mine ? `<form class="dossier-tune" id="tune">
+          </div>
+          ${mine ? `<div data-dossier-pane="settings" hidden><form class="dossier-tune" id="tune">
             <label>Строка под ником
               <input id="motto" maxlength="80" value="${esc(motto)}" placeholder="Коротко о себе, до 80 знаков" />
             </label>
@@ -548,14 +566,25 @@ import Base from "../layouts/Base.astro";
             <a class="btn small" href="/auth/wardogs/start?next=/p&steamId=${esc(id)}">Снять из игры</a>
             <button class="btn ghost small" id="resync" type="button">Из открытой базы</button>
             <label class="check"><input id="show-top" type="checkbox" ${user.cis_opt_in && !user.hide_leaderboard ? "checked" : ""}/> Показывать в топе</label>
-            <p class="note">Закрой WARDOGS, нажми «Снять из игры», подтверди Steam — мы только запишем цифры. Вход на сайт в шапке отдельно. Клановый VIP и очки за чат идут на Discord, привязанный здесь.</p>
-          </div>` : ""}
+            <p class="note">Закрой WARDOGS, нажми «Снять из игры», подтверди Steam — мы только запишем цифры. Вход на сайт в шапке отдельно. Резерв кланового VIP на сервере выдаётся и без Discord. Роль Спонсор и очки за чат идут на Discord, привязанный здесь.</p>
+          </div></div>` : ""}
         </article>
       `;
       } catch {
         page = `<h1>Не удалось открыть досье</h1><p class="note">Обнови страницу. Если полоски останутся — напиши в Discord.</p>`;
       }
       root.innerHTML = page;
+      root.querySelectorAll<HTMLButtonElement>("[data-dossier]").forEach((button) => {
+        button.addEventListener("click", () => {
+          const name = button.dataset.dossier;
+          root.querySelectorAll<HTMLButtonElement>("[data-dossier]").forEach((item) => {
+            item.setAttribute("aria-selected", String(item === button));
+          });
+          root.querySelectorAll<HTMLElement>("[data-dossier-pane]").forEach((pane) => {
+            pane.hidden = pane.dataset.dossierPane !== name;
+          });
+        });
+      });
       document.querySelector("#more-matches")?.addEventListener("click", async (event) => {
         const button = event.currentTarget as HTMLButtonElement;
         button.disabled = true;

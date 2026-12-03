@@ -117,29 +117,34 @@ async function paintAccount() {
     if (data.admin && typeof data.adminPath === "string" && data.adminPath.startsWith("/g/") && nav) {
       const link = current ?? document.createElement("a");
       link.id = "admin-link";
-      link.textContent = "Админка";
+      link.textContent = "Админ";
       link.setAttribute("href", data.adminPath);
       if (location.pathname === data.adminPath) link.setAttribute("aria-current", "page");
-      nav.insertBefore(link, nav.querySelector(".account"));
+      nav.appendChild(link);
     } else {
       current?.remove();
     }
     const user = data.user;
+    const refresh = document.querySelector<HTMLAnchorElement>("#refresh-stats");
     if (!user) {
-      slot.innerHTML = `<a class="btn small" href="/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}">Войти через Steam</a>`;
+      if (refresh) refresh.hidden = true;
+      slot.innerHTML = `<a class="top-login" href="/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}">Войти</a>`;
       return;
     }
-    const name = user.persona || user.steam_id;
-    const refresh = document.querySelector<HTMLAnchorElement>("#refresh-stats");
+    const name = String(user.persona || user.steam_id || "");
+    const safe = name.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
+    const ready = Number(data.reward?.count) || 0;
+    const badge = ready > 0 ? `<span class="nav-badge" aria-label="${ready} наград к получению">${ready}</span>` : "";
     if (refresh && /^\d{17}$/.test(String(user.steam_id || ""))) {
       refresh.href = `/auth/wardogs/start?next=/p&steamId=${user.steam_id}`;
+      refresh.hidden = false;
     }
-    slot.innerHTML = `<a href="/p/?id=${user.steam_id}">${name}</a> <button class="btn ghost small" type="button" id="logout">Выйти</button>`;
+    slot.innerHTML = `<a class="top-login" href="/p/?id=${user.steam_id}">${safe}${badge}</a><button class="top-login" type="button" id="logout">Выйти</button>`;
     document.querySelector("#logout")?.addEventListener("click", () => {
       location.href = "/auth/logout";
     });
   } catch {
-    slot.innerHTML = `<a class="btn small" href="/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}">Войти через Steam</a>`;
+    slot.innerHTML = `<a class="top-login" href="/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}">Войти</a>`;
   }
 }
 

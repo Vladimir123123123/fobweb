@@ -4,21 +4,30 @@ import Base from "../layouts/Base.astro";
 const code = "8bc9a68b-e41c-4801-988f-a594e48762b6";
 ---
 <Base title="Зайти на сервер FOB" description="Подключение к серверу FOB #1 одной кнопкой через Steam." robots="noindex">
-  <p class="eyebrow">Сервер</p>
-  <h1>Зайти на FOB #1</h1>
-  <p class="lead">Кнопка открывает WARDOGS в Steam и сразу подключает к серверу. Если не вышло, код ниже вставляют в Join by ID.</p>
-  <p class="join-code" id="join-code">{code}</p>
-  <p>
-    <button class="btn" id="join-go" type="button">Подключиться напрямую</button>
-    <button class="btn ghost" id="join-copy" type="button">Скопировать код</button>
-  </p>
-  <p class="join-note" id="join-note"></p>
-  <ol class="join-steps">
-    <li>Deploy → Community.</li>
-    <li>Слева внизу — Join by ID.</li>
-    <li>Вставь код и нажми Lookup.</li>
-    <li>Join Match.</li>
-  </ol>
+  <section class="join-panel glass-card">
+    <p class="eyebrow">Сервер</p>
+    <h1>Зайти на FOB #1</h1>
+    <p class="lead">Кнопка открывает WARDOGS в Steam и подключает к серверу. Если не вышло — код ниже в Join by ID.</p>
+
+    <label class="term-label" for="join-code">Server ID</label>
+    <div class="term-field">
+      <span aria-hidden="true">&gt;_</span>
+      <code id="join-code">{code}</code>
+    </div>
+
+    <div class="join-actions">
+      <button class="btn-primary" id="join-go" type="button">Подключиться</button>
+      <button class="btn-outline" id="join-copy" type="button">Скопировать код</button>
+    </div>
+    <p class="join-note" id="join-note"></p>
+
+    <ol class="join-steps">
+      <li>Deploy → Community.</li>
+      <li>Слева внизу — Join by ID.</li>
+      <li>Вставь код и нажми Lookup.</li>
+      <li>Join Match.</li>
+    </ol>
+  </section>
 </Base>
 <script define:vars={{ code }}>
   const go = document.querySelector("#join-go");
@@ -71,3 +80,21 @@ const code = "8bc9a68b-e41c-4801-988f-a594e48762b6";
   });
   if (new URLSearchParams(location.search).get("go") === "1") join();
 </script>
+
+<style>
+  .join-panel { max-width: 560px; margin: 8px auto 40px; padding: 28px; }
+  .join-panel h1 { margin: 0 0 10px; }
+  .join-panel .lead { color: #a1a1aa; font-size: 15px; line-height: 1.5; margin: 0 0 22px; }
+  .term-label { display: block; color: #a1a1aa; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px; }
+  .term-field {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 16px; border-radius: 12px;
+    background: #0d0d0d; border: 1px solid rgba(255,193,7,0.35);
+    font-family: "Roboto Mono", ui-monospace, monospace; color: #ffc107;
+  }
+  .term-field span { color: #666; user-select: none; }
+  .term-field code { color: #e8e8e8; font-size: 13px; word-break: break-all; }
+  .join-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .join-note { color: #a1a1aa; font-size: 14px; min-height: 1.4em; }
+  .join-steps { color: #a1a1aa; font-size: 14px; line-height: 1.55; padding-left: 1.2rem; }
+</style>

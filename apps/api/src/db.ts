@@ -100,6 +100,21 @@ export async function migrate() {
   await ensureColumn("server_combat", "first_seen", "datetime(3) NULL");
   await ensureColumn("match_presence", "first_seen", "datetime(3) NULL");
   await ensureColumn("shop_grants", "until_at", "datetime(3) NULL");
+  await ensureColumn("shop_grants", "squad_tag", "varchar(16) NULL");
+  await sql.unsafe(`
+    CREATE TABLE IF NOT EXISTS game_reserves (
+      id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      steam_id varchar(20) NOT NULL,
+      persona varchar(80) NOT NULL DEFAULT '',
+      until_at datetime(3) NOT NULL,
+      status varchar(12) NOT NULL DEFAULT 'add',
+      source varchar(16) NOT NULL DEFAULT 'clan',
+      slot_id bigint NULL,
+      created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+      KEY game_reserves_status (status, until_at),
+      KEY game_reserves_steam (steam_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await ensureColumn("squad_slots", "assigned_at", "datetime(3) NULL");
   await ensureColumn("squad_members", "joined_at", "datetime(3) NULL");
   await sql`UPDATE squad_members SET joined_at = created_at WHERE joined_at IS NULL AND status = 'member'`;

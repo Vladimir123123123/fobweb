@@ -2,6 +2,11 @@ import { sql } from "./db.js";
 import { MIN_FIELD_WINRATE, MIN_PLAY_MINUTES } from "./match-rules.js";
 
 export const ELO_START = 1000;
+/** Сколько дней назад смотрим явки. Полный вес — неделя из этого окна. */
+export const ELO_ACTIVITY_DAYS = 14;
+export const ELO_ACTIVITY_CAP = 7;
+/** Один день на сервере ≈ 10 ELO. Уровень (50) всё ещё сильнее редкой игры. */
+export const ELO_ACTIVITY_WEIGHT = 10;
 const ELO_K = 24;
 const ELO_FLOOR = 100;
 const ELO_CEIL = 3000;
@@ -18,6 +23,51 @@ type SideRow = {
 export function eloLevel(rating: number) {
   const safe = Number.isFinite(rating) ? rating : ELO_START;
   return Math.max(1, Math.min(40, Math.floor((safe - 750) / 50) + 1));
+}
+
+/** Место в топе: ELO плюс дни на сервере. Редкая игра не обгоняет регулярную при близком рейтинге. */
+export function eloRankScore(rating: number, activeDays: number) {
+  const base = Number.isFinite(rating) ? rating : 0;
+  const days = Math.max(0, Math.min(ELO_ACTIVITY_CAP, Math.floor(Number(activeDays) || 0)));
+  return base + days * ELO_ACTIVITY_WEIGHT;
+}
+
+/** Явки за окно: день матча от 15 минут или день сида от 10 минут. */
+export function activityDaysJoin(steamColumn: string) {
+  if (!/^[\w.]+$/.test(steamColumn)) throw new Error("bad steam column");
+  return `
+    LEFT JOIN (
+      SELECT steam_id, COUNT(*) AS days
+      FROM (
+        SELECT steam_id, DATE(ended_at) AS day
+        FROM played_matches
+        WHERE ended_at > NOW(3) - INTERVAL ${ELO_ACTIVITY_DAYS} DAY
+          AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})
+        UNION
+        SELECT steam_id, day
+        FROM seed_days
+        WHERE day >= CURRENT_DATE - INTERVAL ${ELO_ACTIVITY_DAYS} DAY
+          AND seconds >= 600
+      ) played_days
+      GROUP BY steam_id
+    ) act ON act.steam_id = ${steamColumn}
+  `;
+}
+
+export async function activityDaysOf(steamId: string) {
+  if (!/^\d{17}$/.test(steamId)) return 0;
+  const rows = await sql.unsafe<Array<{ days: number }>>(
+    `SELECT COALESCE(act.days, 0) AS days
+     FROM (SELECT ? AS steam_id) player
+     ${activityDaysJoin("player.steam_id")}`,
+    [steamId],
+  );
+  return Number(rows[0]?.days) || 0;
+}
+
+export function eloRankSql(ratingColumn = "e.rating") {
+  if (!/^[\w.]+$/.test(ratingColumn)) throw new Error("bad rating column");
+  return `(COALESCE(${ratingColumn}, 0) + LEAST(COALESCE(act.days, 0), ${ELO_ACTIVITY_CAP}) * ${ELO_ACTIVITY_WEIGHT})`;
 }
 
 function expectedScore(mine: number, opp: number) {
@@ -54,6 +104,7 @@ async function ensureTables() {
       applied_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await sql.unsafe(`CREATE INDEX IF NOT EXISTS player_elo_rating ON player_elo (rating)`);
 }
 
 async function ratingsOf(ids: string[]) {

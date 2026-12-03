@@ -4,15 +4,32 @@ import Base from "../layouts/Base.astro";
 <Base title="Гайды — WARDOGS СНГ" description="Инструкции по сайту и достижениям Steam, включая закуп одного комплекта на $100 000.">
   <p class="eyebrow">Сообщество</p>
   <h1>Гайды</h1>
-  <p class="lead">Короткие инструкции по сайту и по игре. Условия достижений — как они написаны в Steam.</p>
-  <section class="guide-grid" id="guide-grid"></section>
-  <section class="guide-notes" id="guide-notes"></section>
+  <p class="lead">Три полки: как устроен сайт, что делать в игре и что чинить, если что-то не открывается.</p>
+  <section class="guide-shelf" id="shelf-base">
+    <h2>База</h2>
+    <p class="note">Короткие ответы по сайту, скваду и достижениям Steam.</p>
+    <div class="guide-grid" id="guide-base"></div>
+  </section>
+  <section class="guide-shelf" id="shelf-play">
+    <h2>Игра</h2>
+    <p class="note">Этап сезона, сборки и тактика под текущие ограничения.</p>
+    <div class="guide-grid" id="guide-play"></div>
+  </section>
+  <section class="guide-shelf" id="shelf-fix">
+    <h2>Ошибки</h2>
+    <p class="note">Что видите и что сделать.</p>
+    <div class="guide-notes" id="guide-fix"></div>
+  </section>
   <p class="note" id="guide-empty" hidden>Гайды сейчас не открываются.</p>
 </Base>
+<style>
+  .guide-shelf { margin: 28px 0; }
+  .guide-shelf h2 { margin: 0 0 4px; }
+</style>
 <script>
-  const grid = document.querySelector<HTMLElement>("#guide-grid")!;
-  const notes = document.querySelector<HTMLElement>("#guide-notes")!;
-  const empty = document.querySelector<HTMLElement>("#guide-empty")!;
+  const base = document.querySelector<HTMLElement>("#guide-base")!;
+  const play = document.querySelector<HTMLElement>("#guide-play")!;
+  const fix = document.querySelector<HTMLElement>("#guide-fix")!;
   const esc = (value: string) => value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
   const inline = (value: string) => esc(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   const htmlOf = (body: string) => body.split(/\n{2,}/).map((chunk) => {
@@ -31,26 +48,66 @@ import Base from "../layouts/Base.astro";
     const more = href ? `<p><a href="${esc(href)}">Открыть</a></p>` : "";
     return `<article class="panel">${head}${more}</article>`;
   };
+  const shelves = { base: [] as string[], play: [] as string[], fix: [] as string[] };
+  const playExtra: Guide[] = [
+    {
+      rubric: "Этап",
+      title: "Сборка под текущий этап",
+      href: "/rules",
+      body: "Сначала открой правила этапа. Пока действует пехота, снайперки, DMR, MGL и ударная техника в бою не нужны. Калькулятор считает цену комплекта из того, что этапу не мешает.",
+    },
+  ];
+  const fixes: Guide[] = [
+    {
+      rubric: "Снимок",
+      title: "В рейтинге пустая строка",
+      href: "/p",
+      body: "Закрой WARDOGS. В своём профиле нажми «Снять из игры» и подтверди Steam. Без снимка уровень и классы на сайт не приходят.",
+    },
+    {
+      rubric: "Сервер",
+      title: "Не пускает на FOB",
+      href: "/join",
+      body: "В браузере серверов ищи название FOB #1. Если слот занят, подожди свободное место или зайди по коду со страницы «Зайти». Резерв кланового VIP пишется по Steam, Discord для входа не нужен.",
+    },
+    {
+      rubric: "Discord",
+      title: "Роль Спонсор не пришла",
+      href: "/p",
+      body: "Привяжи Discord в своём профиле и зайди на сервер Discord FOB. Резерв на игровом сервере уже может стоять. Роль бот выдаёт после привязки.",
+    },
+    {
+      rubric: "Баннер",
+      title: "Баннер сквада не встаёт",
+      href: "/",
+      body: "Файл до 1.2 МБ, JPG, PNG или WebP. Размещает лидер или зам, очки списываются из казны. Если казны не хватает, кнопка ведёт пополнить её на квестах.",
+    },
+  ];
+  for (const guide of playExtra) shelves.play.push(card(guide, true));
+  for (const guide of fixes) shelves.fix.push(card(guide, Boolean(guide.href)));
   try {
     const response = await fetch("/api/guides");
     if (!response.ok) throw new Error("guides");
     const data = await response.json();
     const guides = Array.isArray(data.guides) ? data.guides as Guide[] : [];
-    const short: string[] = [];
-    const long: string[] = [];
+    const shelfOf = (rubric: string) => {
+      const name = rubric.toLowerCase();
+      if (/ошиб|техн|хелп|не работ/.test(name)) return "fix";
+      if (/сборк|spender|игр|мета|тактик|этап/.test(name)) return "play";
+      return "base";
+    };
     for (const guide of guides) {
       const body = String(guide.body || "");
       const href = String(guide.href || "");
       const compact = Boolean(href) && body.length < 320 && !body.includes("\n- ");
-      (compact ? short : long).push(card(guide, compact));
+      shelves[shelfOf(String(guide.rubric || ""))].push(card(guide, compact));
     }
-    grid.innerHTML = short.join("");
-    notes.innerHTML = long.join("");
-    if (!guides.length) {
-      empty.hidden = false;
-      empty.textContent = "Гайдов пока нет.";
-    }
+    base.innerHTML = shelves.base.join("") || `<p class="note">Коротких ответов пока нет.</p>`;
+    play.innerHTML = shelves.play.join("") || `<p class="note">Материалов по игре пока нет.</p>`;
+    fix.innerHTML = shelves.fix.join("");
   } catch {
-    empty.hidden = false;
+    base.innerHTML = shelves.base.join("") || `<p class="note">Коротких ответов пока нет.</p>`;
+    play.innerHTML = shelves.play.join("");
+    fix.innerHTML = shelves.fix.join("");
   }
 </script>

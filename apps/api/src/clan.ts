@@ -120,6 +120,20 @@ async function queueRevoke(tx: Sql, steamId: string, until: Date) {
   `;
 }
 
+/** Слот кончился или сменился носитель: роль в Discord снимается, резерв на сервере уходит в очередь снятия. */
+async function endSlot(tx: Sql, steamId: string, until: Date, slotId: number) {
+  await queueRevoke(tx, steamId, until);
+  await tx`
+    UPDATE shop_grants SET status = 'cancelled'
+    WHERE steam_id = ${steamId} AND kind = 'clanvip' AND status IN ('wait', 'pending')
+      AND (until_at IS NULL OR ABS(TIMESTAMPDIFF(SECOND, until_at, ${until})) <= 5)
+  `;
+  await tx`
+    UPDATE game_reserves SET status = 'drop'
+    WHERE slot_id = ${slotId} AND status IN ('add', 'live')
+  `;
+}
+
 async function clearHolder(tx: Sql, squadId: number, steamId: string) {
   const slots = await tx<SlotRow[]>`
     SELECT id, until_at, holder_steam, assigned_at, NULL AS persona
@@ -129,7 +143,7 @@ async function clearHolder(tx: Sql, squadId: number, steamId: string) {
   `;
   for (const slot of slots) {
     const until = asDate(slot.until_at);
-    if (until) await queueRevoke(tx, steamId, until);
+    if (until) await endSlot(tx, steamId, until, Number(slot.id));
     await tx`UPDATE squad_slots SET holder_steam = NULL, assigned_at = NULL WHERE id = ${slot.id}`;
   }
 }
@@ -237,11 +251,12 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
       LIMIT 1
     `;
     if (held.length) return { error: "held" as const };
-    const linked = await tx<Array<{ discord_id: string | null }>>`
-      SELECT discord_id FROM users WHERE steam_id = ${target}
+    const linked = await tx<Array<{ discord_id: string | null; persona: string | null }>>`
+      SELECT discord_id, persona FROM users WHERE steam_id = ${target}
     `;
     const discordId = String(linked[0]?.discord_id || "");
-    if (!/^\d+$/.test(discordId)) return { error: "discord" as const };
+    const hasDiscord = /^\d+$/.test(discordId);
+    const persona = String(linked[0]?.persona || target).slice(0, 80);
     const product = await offer(tx);
     const days = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 86_400_000));
     const order = await tx`
@@ -250,14 +265,26 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
     `;
     await tx`
       INSERT INTO shop_grants (order_id, steam_id, discord_id, kind, days, status, until_at)
-      VALUES (${Number(order[0]?.id ?? 0)}, ${target}, ${discordId}, ${"clanvip"}, ${days}, ${"pending"}, ${until})
+      VALUES (
+        ${Number(order[0]?.id ?? 0)},
+        ${target},
+        ${hasDiscord ? discordId : ""},
+        ${"clanvip"},
+        ${days},
+        ${hasDiscord ? "pending" : "wait"},
+        ${until}
+      )
+    `;
+    await tx`
+      INSERT INTO game_reserves (steam_id, persona, until_at, status, source, slot_id)
+      VALUES (${target}, ${persona}, ${until}, ${"add"}, ${"clan"}, ${slotId})
     `;
     await tx`
       UPDATE squad_slots
       SET holder_steam = ${target}, assigned_at = NOW(3)
       WHERE id = ${slotId}
     `;
-    return { error: "" as const };
+    return { error: "" as const, discord: hasDiscord };
   });
 }
 
@@ -274,7 +301,7 @@ export async function clearClanSlot(squadId: number, actor: string, slotId: numb
     if (!slot || !until) return { error: "gone" as const };
     if (!slot.holder_steam) return { error: "" as const };
     if (cooldownUntil(slot.assigned_at)) return { error: "cooldown" as const };
-    await queueRevoke(tx, slot.holder_steam, until);
+    await endSlot(tx, slot.holder_steam, until, slotId);
     await tx`UPDATE squad_slots SET holder_steam = NULL, assigned_at = NULL WHERE id = ${slotId}`;
     return { error: "" as const };
   });
@@ -325,7 +352,7 @@ export async function disbandSquad(squadId: number, actor: string) {
     `;
     for (const slot of slots) {
       const until = asDate(slot.until_at);
-      if (slot.holder_steam && until) await queueRevoke(tx, slot.holder_steam, until);
+      if (slot.holder_steam && until) await endSlot(tx, slot.holder_steam, until, Number(slot.id));
     }
     const removed = await tx<{ affected?: number }[]>`DELETE FROM squads WHERE id = ${squadId}`;
     if (!removed[0]?.affected) return { error: "gone" as const };
@@ -353,6 +380,88 @@ export async function finishRevoke(id: number) {
     UPDATE shop_revokes SET status = 'done' WHERE id = ${id} AND status = 'pending'
   `;
   return Boolean(updated[0]?.affected);
+}
+
+/** Привязка Discord позже: ждущая роль кланового VIP уходит боту. */
+export async function promoteClanGrants(steamId: string, discordId: string) {
+  if (!/^\d{17}$/.test(steamId) || !/^\d+$/.test(discordId)) return 0;
+  const updated = await sql<{ affected?: number }[]>`
+    UPDATE shop_grants
+    SET discord_id = ${discordId}, status = 'pending'
+    WHERE steam_id = ${steamId} AND kind = 'clanvip' AND status = 'wait'
+      AND (until_at IS NULL OR until_at > NOW(3))
+  `;
+  return Number(updated[0]?.affected) || 0;
+}
+
+export async function openReserves() {
+  const rows = await sql<Array<{ id: number; steam_id: string; persona: string; until_at: Date | string; status: string }>>`
+    SELECT id, steam_id, persona, until_at, status
+    FROM game_reserves
+    WHERE status IN ('add', 'live', 'drop')
+    ORDER BY id
+    LIMIT 80
+  `;
+  return rows.flatMap((row) => {
+    const until = asDate(row.until_at);
+    if (!until) return [];
+    return [{
+      id: Number(row.id),
+      steamId: String(row.steam_id),
+      persona: String(row.persona || ""),
+      until: until.toISOString(),
+      status: String(row.status),
+    }];
+  });
+}
+
+export async function ackReserves(live: number[], done: number[]) {
+  for (const id of live) {
+    await sql`UPDATE game_reserves SET status = 'live' WHERE id = ${id} AND status = 'add'`;
+  }
+  for (const id of done) {
+    await sql`UPDATE game_reserves SET status = 'done' WHERE id = ${id} AND status IN ('add', 'live', 'drop')`;
+  }
+}
+
+/** Тикет уже записал резерв на сервер. Сайт помнит срок, чтобы бот снял его, и роль, если Discord ещё нет. */
+export async function noteTicketReserve(input: {
+  steamId: string;
+  persona: string;
+  until: Date;
+  discordId: string;
+  days: number;
+  tag: string;
+  role: "" | "pending" | "wait";
+}) {
+  const persona = input.persona.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 80) || input.steamId;
+  await sql`
+    INSERT INTO game_reserves (steam_id, persona, until_at, status, source, slot_id)
+    VALUES (${input.steamId}, ${persona}, ${input.until}, ${"live"}, ${"ticket"}, NULL)
+  `;
+  if (input.role !== "pending" && input.role !== "wait") return;
+  const discordId = input.role === "pending" && /^\d+$/.test(input.discordId) ? input.discordId : "";
+  if (input.role === "pending" && !discordId) return;
+  const existing = await sql`
+    SELECT id FROM shop_grants
+    WHERE steam_id = ${input.steamId} AND kind = 'clanvip' AND status IN ('wait', 'pending')
+      AND (until_at IS NULL OR until_at > NOW(3))
+    LIMIT 1
+  `;
+  if (existing.length) return;
+  const days = Math.max(1, Math.min(366, Math.trunc(input.days) || 1));
+  const tag = input.tag.replace(/[^\w-]/g, "").slice(0, 16);
+  const order = await sql`
+    INSERT INTO shop_orders (steam_id, product_id, title, price, kind, days)
+    VALUES (${input.steamId}, ${0}, ${"Клановый слот"}, 0, ${"clanvip"}, ${days})
+  `;
+  await sql`
+    INSERT INTO shop_grants (order_id, steam_id, discord_id, kind, days, status, until_at, squad_tag)
+    VALUES (
+      ${Number(order[0]?.id ?? 0)}, ${input.steamId}, ${discordId}, ${"clanvip"}, ${days},
+      ${input.role}, ${input.until}, ${tag || null}
+    )
+  `;
 }
 
 /** Рамка профиля: clanvip важнее личного vip. */

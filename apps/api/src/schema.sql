@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX IF NOT EXISTS snapshots_player ON snapshots (steam_id, created_at);
+CREATE INDEX IF NOT EXISTS snapshots_season ON snapshots (season, steam_id, created_at);
 
 CREATE TABLE IF NOT EXISTS server_combat (
   steam_id varchar(20) PRIMARY KEY,
@@ -106,6 +107,9 @@ CREATE TABLE IF NOT EXISTS played_matches (
   season varchar(8) NOT NULL DEFAULT '',
   UNIQUE KEY played_match_player (steam_id, match_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE INDEX IF NOT EXISTS played_matches_recent ON played_matches (steam_id, season, ended_at);
+CREATE INDEX IF NOT EXISTS played_matches_key ON played_matches (match_key);
 
 CREATE TABLE IF NOT EXISTS server_matches (
   id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -401,6 +405,8 @@ CREATE TABLE IF NOT EXISTS shop_grants (
   kind varchar(16) NOT NULL,
   days int NOT NULL,
   status varchar(12) NOT NULL DEFAULT 'pending',
+  until_at datetime(3) NULL,
+  squad_tag varchar(16) NULL,
   created_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -455,4 +461,17 @@ CREATE TABLE IF NOT EXISTS shop_revokes (
   until_at datetime(3) NOT NULL,
   status varchar(12) NOT NULL DEFAULT 'pending',
   created_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS game_reserves (
+  id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  steam_id varchar(20) NOT NULL,
+  persona varchar(80) NOT NULL DEFAULT '',
+  until_at datetime(3) NOT NULL,
+  status varchar(12) NOT NULL DEFAULT 'add',
+  source varchar(16) NOT NULL DEFAULT 'clan',
+  slot_id bigint NULL,
+  created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  KEY game_reserves_status (status, until_at),
+  KEY game_reserves_steam (steam_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

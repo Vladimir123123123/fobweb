@@ -1,17 +1,18 @@
 ---
 import Base from "../layouts/Base.astro";
-const invite = import.meta.env.PUBLIC_DISCORD_INVITE ?? "";
+const invite = import.meta.env.PUBLIC_DISCORD_INVITE ?? "https://discord.gg/fob";
 ---
 <Base title="Переход в Discord — WARDOGS СНГ" robots="noindex">
-  <p class="eyebrow">Сервер сообщества</p>
-  <h1>Discord</h1>
-  {invite ? (
-    <p class="lead">Сейчас откроется сервер. Если страница осталась, нажмите кнопку ещё раз.</p>
-    <p><a class="btn wait" id="discord-go" href={invite}>Открыть Discord</a></p>
-  ) : (
-    <p class="lead">Ссылка на сервер появится здесь.</p>
-    <p><a class="btn ghost" href="/">На главную</a></p>
-  )}
+  <section class="discord-hero glass-card">
+    <div class="discord-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="56" height="56" fill="currentColor"><path d="M20.3 4.4A18.6 18.6 0 0 0 15.7 3l-.2.4a17 17 0 0 1 4 1.9 15.5 15.5 0 0 0-13.9 0 17 17 0 0 1 4-1.9L9.4 3a18.6 18.6 0 0 0-4.7 1.4C1.7 8.8.9 13.1 1.3 17.3a18.7 18.7 0 0 0 5.7 2.9l1.2-2a12 12 0 0 1-1.9-.9l.5-.4a13.3 13.3 0 0 0 11.4 0l.5.4c-.6.4-1.2.7-1.9.9l1.2 2a18.7 18.7 0 0 0 5.7-2.9c.5-4.9-.8-9.1-3.4-12.9ZM8.5 14.7c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2Zm7 0c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2Z"/></svg>
+    </div>
+    <p class="eyebrow">Сообщество FOB</p>
+    <h1>Discord</h1>
+    <p class="lead">Голос, заявки, тикеты, новости и поиск пати — всё на сервере FOB.</p>
+    <p><a class="btn-discord" id="discord-go" href={invite}>Открыть Discord</a></p>
+    <p class="note">Если не открылось автоматически — нажми кнопку ещё раз.</p>
+  </section>
 </Base>
 <script>
   const invite = document.querySelector<HTMLAnchorElement>("#discord-go")?.href ?? "";
@@ -22,6 +23,17 @@ const invite = import.meta.env.PUBLIC_DISCORD_INVITE ?? "";
   const { track } = await import("../scripts/site.ts");
   if (invite.startsWith("https://discord.gg/") || invite.startsWith("https://discord.com/")) {
     track("discord_click");
-    setTimeout(() => location.replace(invite), 400);
+    setTimeout(() => location.replace(invite), 500);
   }
 </script>
+
+<style>
+  .discord-hero {
+    max-width: 520px; margin: 24px auto 48px; padding: 36px 28px; text-align: center;
+  }
+  .discord-mark { color: #5865f2; margin-bottom: 12px; }
+  .discord-hero h1 { margin: 0 0 10px; }
+  .discord-hero .lead { color: #a1a1aa; font-size: 15px; line-height: 1.5; margin: 0 0 22px; }
+  .discord-hero .btn-discord { display: inline-flex; min-width: 200px; justify-content: center; }
+  .discord-hero .note { margin-top: 16px; color: #a1a1aa; font-size: 13px; }
+</style>
