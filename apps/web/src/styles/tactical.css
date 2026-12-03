@@ -952,6 +952,8 @@ main > :not(.home-hero) {
   background: rgba(255, 255, 255, 0.03);
 }
 .add-mate-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.fund-form { display: grid; gap: 8px; margin: 10px 0 14px; }
+.fund-form .add-mate-row input { flex: 0 1 160px; }
 .add-mate-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .add-mate-row input {
   flex: 1 1 220px;

@@ -147,6 +147,14 @@ import Base from "../layouts/Base.astro";
         </section>` : "";
       type ClanSlot = { id: number; until: string; holder: string; holderName: string; lockedUntil?: string };
       const clan = data.clan as { coins?: number; price?: number; days?: number; slots?: ClanSlot[] } | null;
+      const purse = Number(data.purse) || 0;
+      const fundForm = memberHere && squad.status === "approved" ? `<form id="fund-form" class="fund-form">
+          <p class="note">Ваши очки: <b>${purse}</b>. Перевод необратный: обратно на личный счёт они не возвращаются.</p>
+          <div class="add-mate-row">
+            <input id="fund-amount" type="number" min="1" max="${Math.max(purse, 1)}" step="1" inputmode="numeric" value="${purse > 0 ? Math.min(100, purse) : ""}" placeholder="Сколько очков" ${purse > 0 ? "" : "disabled"} />
+            <button class="btn small" type="submit" ${purse > 0 ? "" : "disabled"}>В казну</button>
+          </div>
+        </form>` : "";
       const slots = clan?.slots ?? [];
       const held = new Map(slots.filter((slot) => slot.holder).map((slot) => [slot.holder, slot.until]));
       const ruDate = (iso: string) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
@@ -213,6 +221,11 @@ import Base from "../layouts/Base.astro";
           </div>
         </article>
         ${slots.length && !staff ? `<p class="note">VIP: ${slots.length} ${slotWord(slots.length)}. ${esc([...new Set(slots.map((slot) => ruDate(slot.until)))].length === 1 ? `Оплачены до ${ruDate(slots[0].until)}` : "Сроки у слотов разные")}</p>` : ""}
+        ${memberHere && squad.status === "approved" && !staff ? `<section class="clan-desk">
+          <div class="hall-head"><h2>Казна</h2><p class="note">Личные очки списываются у вас и приходят в казну. Ими лидер покупает VIP-слоты.</p></div>
+          <p class="clan-stats"><b>${Number(clan?.coins) || 0}</b> очков в казне</p>
+          ${fundForm}
+        </section>` : ""}
         ${staff ? (() => {
           const promo = data.promo as { price?: number; days?: number; until?: string; remain?: string; image?: string } | null;
           const price = Number(promo?.price) || 600;
@@ -249,9 +262,10 @@ import Base from "../layouts/Base.astro";
           }).join("");
           const price = Number(clan.price) || 0;
           return `<section class="clan-desk">
-            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты — в казну (слот за очки ниже). За рубли: <b>300 ₽</b> за слот, первая покупка от <b>10</b>, докупка от <b>1</b> — тикет «Клановый VIP» в Discord. Выдаёте сами; смена носителя — через 24 часа после выдачи.</p></div>
+            <div class="hall-head"><h2>Казна и VIP</h2><p class="note">Очки за квесты и взносы состава идут в казну. За рубли: <b>300 ₽</b> за слот, первая покупка от <b>10</b>, докупка от <b>1</b> — тикет «Клановый VIP» в Discord. Выдаёте сами; смена носителя — через 24 часа после выдачи.</p></div>
             <p class="clan-flash" id="clan-flash" hidden></p>
             <p class="clan-stats"><b>${Number(clan.coins) || 0}</b> очков в казне · <b>${slots.length}</b> VIP ${slotWord(slots.length)} · ${esc(paid)}</p>
+            ${fundForm}
             <p class="note">VIP выдаётся участнику со статистикой на сайте. Резерв на сервере появляется и без Discord. Роль Спонсор — сразу, если Discord уже привязан, иначе после привязки в профиле.</p>
             ${price > 0 ? `<button class="btn small" id="buy-slot" type="button">Купить слот · ${price} очков · ${Number(clan.days) || 0} дней</button>` : `<p class="note">Покупка слота за очки сейчас закрыта.</p>`}
             ${lines ? `<ul class="clan-slots">${lines}</ul>` : ""}
@@ -424,6 +438,36 @@ import Base from "../layouts/Base.astro";
             ? "Игрок добавлен. Статистики ещё нет — горит «неактивен», VIP пока недоступен."
             : "Игрок добавлен в состав."
           : addErrors[String(body.error)] || "Добавить не получилось.";
+        if (sent.ok) location.reload();
+      });
+      document.querySelector("#fund-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const note = document.querySelector("#squad-note")!;
+        const input = document.querySelector<HTMLInputElement>("#fund-amount");
+        const amount = Math.floor(Number(input?.value));
+        if (!Number.isInteger(amount) || amount < 1) {
+          note.textContent = "Укажите целое число очков.";
+          return;
+        }
+        if (!window.confirm(`Перевести ${amount} личных очков в казну сквада?`)) return;
+        const sent = await fetch(`/api/squads/${id}/fund`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ amount }),
+        });
+        const body = await sent.json().catch(() => ({}));
+        if (sent.status === 401) {
+          location.href = `/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}`;
+          return;
+        }
+        const fundErrors: Record<string, string> = {
+          poor: "Личных очков не хватает.",
+          bad_request: "Укажите от 1 до 1 000 000 очков.",
+          forbidden: "Пополнить казну может участник этого сквада.",
+        };
+        note.textContent = sent.ok
+          ? `В казну ушло ${amount}. Осталось личных очков: ${Number(body.purse) || 0}.`
+          : fundErrors[String(body.error)] || "Перевести очки не получилось.";
         if (sent.ok) location.reload();
       });
       document.querySelector("#buy-slot")?.addEventListener("click", async () => {

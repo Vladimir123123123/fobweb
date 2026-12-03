@@ -25,6 +25,7 @@ import {
   assignClanSlot,
   buyClanSlot,
   clanView,
+  depositClanPoints,
   clearClanSlot,
   disbandSquad,
   ackReserves,
@@ -2291,6 +2292,10 @@ app.get("/api/squads/:id", async (request, reply) => {
     ? await squadActivity(memberCards.filter((member) => member.status === "member").map((member) => String(member.steam_id)))
     : null;
   const promo = await promoOf(id);
+  const memberOfThis = seatRows[0]?.status === "member" && Number(seatRows[0].squad_id) === id;
+  const purseRows = memberOfThis
+    ? await sql<Array<{ coins: number }>>`SELECT coins FROM community WHERE steam_id = ${viewer}`
+    : [];
   return {
     squad: {
       ...squad,
@@ -2300,7 +2305,8 @@ app.get("/api/squads/:id", async (request, reply) => {
     members: memberCards,
     mine: Boolean(office),
     office: office ?? "",
-    clan: await clanView(id, office),
+    clan: await clanView(id, office, memberOfThis),
+    purse: memberOfThis ? Number(purseRows[0]?.coins) || 0 : null,
     promo: office || promo
       ? {
           price: PROMO_PRICE,
@@ -2311,6 +2317,19 @@ app.get("/api/squads/:id", async (request, reply) => {
     seat: seatRows[0] ?? null,
     activity,
   };
+});
+
+app.post("/api/squads/:id/fund", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  const id = Number((request.params as { id: string }).id);
+  const amount = Number(asObject(request.body)?.amount);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  if (!Number.isInteger(id)) return reply.code(400).send({ error: "bad_request" });
+  const result = await depositClanPoints(id, steamId, amount);
+  if (result.error === "forbidden") return notFound(reply);
+  if (result.error === "bad_request") return reply.code(400).send({ error: result.error });
+  if (result.error) return reply.code(409).send({ error: result.error });
+  return result;
 });
 
 app.post("/api/squads/:id/slots", async (request, reply) => {

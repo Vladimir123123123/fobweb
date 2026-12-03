@@ -53,6 +53,37 @@ export async function officerOf(squadId: number, steamId: string): Promise<Offic
   return null;
 }
 
+/** Участник переводит свои очки сообщества в казну сквада. */
+export async function depositClanPoints(squadId: number, steamId: string, amount: number) {
+  if (!Number.isInteger(squadId) || squadId < 1) return { error: "bad_request" as const };
+  if (!Number.isInteger(amount) || amount < 1 || amount > 1_000_000) return { error: "bad_request" as const };
+  return sql.begin(async (tx) => {
+    const seat = await tx<Array<{ squad_id: number }>>`
+      SELECT squad_id
+      FROM squad_members
+      WHERE steam_id = ${steamId} AND squad_id = ${squadId} AND status = 'member'
+      LIMIT 1
+      FOR UPDATE
+    `;
+    const squad = await tx<Array<{ id: number }>>`
+      SELECT id FROM squads WHERE id = ${squadId} AND status = 'approved' LIMIT 1
+    `;
+    if (!seat.length || !squad.length) return { error: "forbidden" as const };
+    const paid = await tx<{ affected?: number }[]>`
+      UPDATE community SET coins = coins - ${amount}
+      WHERE steam_id = ${steamId} AND coins >= ${amount}
+    `;
+    if (!paid[0]?.affected) return { error: "poor" as const };
+    await tx`
+      INSERT INTO squad_wallets (squad_id, coins) VALUES (${squadId}, ${amount})
+      ON DUPLICATE KEY UPDATE coins = coins + ${amount}
+    `;
+    const wallet = await tx<Array<{ coins: number }>>`SELECT coins FROM squad_wallets WHERE squad_id = ${squadId}`;
+    const mine = await tx<Array<{ coins: number }>>`SELECT coins FROM community WHERE steam_id = ${steamId}`;
+    return { error: "" as const, coins: Number(wallet[0]?.coins) || 0, purse: Number(mine[0]?.coins) || 0 };
+  });
+}
+
 export async function creditClanQuest(tx: Sql, steamId: string, coins: number) {
   if (coins < 1) return;
   const rows = await tx<Array<{ squad_id: number }>>`
@@ -93,11 +124,11 @@ async function liveSlots(squadId: number) {
   `;
 }
 
-export async function clanView(squadId: number, office: Office | null) {
+export async function clanView(squadId: number, office: Office | null, shareWallet = false) {
   const slots = (await liveSlots(squadId)).map(slotCard).filter((slot) => slot.until);
-  if (!office) return { slots };
+  if (!office && !shareWallet) return { slots };
   const money = await sql<Array<{ coins: number }>>`SELECT coins FROM squad_wallets WHERE squad_id = ${squadId}`;
-  const product = await offer();
+  const product = office ? await offer() : null;
   return {
     slots,
     coins: Number(money[0]?.coins) || 0,
