@@ -97,9 +97,9 @@ function clamp(value: number) {
 
 function sideKey(faction: string) {
   const raw = faction.trim().toLowerCase();
-  if (raw.includes("lone") || raw.includes("star")) return "ls";
-  if (raw.includes("valk")) return "vk";
-  if (raw.includes("mant")) return "mc";
+  if (raw.includes("lone") || raw.includes("star") || raw.includes("лоун") || raw.includes("стар")) return "ls";
+  if (raw.includes("valk") || raw.includes("вальк")) return "vk";
+  if (raw.includes("mant") || raw.includes("мант")) return "mc";
   return "";
 }
 

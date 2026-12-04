@@ -4,7 +4,7 @@ import { creditSeed } from "./shop.js";
 import { recentKills } from "./kill-feed.js";
 import { rememberRoster } from "./roster-cache.js";
 import { noteScores, trackRoster } from "./match-history.js";
-import { cleanSide } from "./sides.js";
+import { cleanSide, sideKeyOf } from "./sides.js";
 import { liveServer } from "./server-live.js";
 import { steamProfile, wardogsHours } from "./steam.js";
 
@@ -26,11 +26,7 @@ let pushedRoster: {
 } | null = null;
 
 function sideOf(name: string) {
-  const key = name.toLowerCase();
-  if (key.includes("lone") || key.includes("star")) return "lonestar";
-  if (key.includes("valk")) return "valkyra";
-  if (key.includes("mant")) return "manticore";
-  return key || "other";
+  return sideKeyOf(name) || name.toLowerCase() || "other";
 }
 
 function noteKills(players: RosterPlayer[]) {

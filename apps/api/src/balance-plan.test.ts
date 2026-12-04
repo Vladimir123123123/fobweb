@@ -216,4 +216,13 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves[0].reason, "side");
 }
 
+{
+  // Лимит матча не должен оставлять людей на неиграбельной стороне.
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = fill(3, "manticore", 40);
+  const result = plan([...home, ...exile], { maxMovesPerPass: 4, maxMovesPerMatch: 12, minPlayers: 4 }, { movesThisMatch: 12 });
+  assert.equal(result.moves.length, 3);
+  assert.equal(result.moves.every((move) => move.reason === "side"), true);
+}
+
 console.log("balance-plan: ok");

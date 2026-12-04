@@ -70,9 +70,9 @@ function iso(value: unknown) {
 
 function sideKey(name: string) {
   const key = name.toLowerCase();
-  if (key.includes("lone") || key.includes("star")) return "lone" as const;
-  if (key.includes("valk")) return "valk" as const;
-  if (key.includes("mant")) return "mant" as const;
+  if (key.includes("lone") || key.includes("star") || key.includes("лоун") || key.includes("стар")) return "lone" as const;
+  if (key.includes("valk") || key.includes("вальк")) return "valk" as const;
+  if (key.includes("mant") || key.includes("мант")) return "mant" as const;
   return null;
 }
 

@@ -204,13 +204,13 @@ export function planBalance(input: {
       ? "Счёт разошёлся, людей не трогаем."
       : "Матч близок к концу, людей не трогаем.");
   }
+  // Лимит матча режет только count/tag/elo. С неиграбельной стороны (зелёные и т.п.) уводим всегда.
   const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
-  if (room <= 0) return empty("Лимит переводов на этот матч исчерпан.");
 
   const placed = new Map(players.map((player) => [player.steamId, player.side]));
   const taken = new Set<string>();
   const moves: BalanceMove[] = [];
-  let budget = Math.min(settings.maxMovesPerPass, room);
+  let budget = settings.maxMovesPerPass;
   const nameOf = (key: string) => sides.find((side) => side.key === key)?.name || key;
   const on = (key: string) => players.filter((player) => placed.get(player.steamId) === key);
   const countGapNow = () => spread(sides.map((side) => on(side.key).length));
@@ -291,6 +291,12 @@ export function planBalance(input: {
     return empty(settings.skipLead > 0 && lead >= settings.skipLead
       ? "Счёт разошёлся, людей не трогаем."
       : "Матч близок к концу, людей не трогаем.");
+  }
+  const usedExile = moves.length;
+  budget = Math.min(Math.max(0, settings.maxMovesPerPass - usedExile), Math.max(0, room));
+  if (budget <= 0) {
+    if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
+    return empty("Лимит переводов на этот матч исчерпан.");
   }
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
