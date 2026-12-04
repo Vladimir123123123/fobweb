@@ -71,6 +71,9 @@ let routesAt = 0;
 /** Смена карты / обнуление счёта по RCON — новый «сеанс» АБ, даже если Nightwatch ещё держит старый match_id. */
 let abSession: { map: string; startedAt: number; lastMaxScore: number; key: string } | null = null;
 
+/** Рост deaths в RCON = только что умер → можно перевести, пока не зареспаунился. */
+const deathWatch = new Map<string, { deaths: number; diedAt: number }>();
+
 function touchAbSession(map: string, scores: number[]) {
   const mapKey = map.trim() || "unknown";
   const maxScore = scores.length ? Math.max(...scores) : 0;
@@ -182,9 +185,6 @@ function rosterRows(raw: unknown) {
     }];
   });
 }
-
-/** Рост deaths в RCON = только что умер → можно перевести, пока не зареспаунился. */
-const deathWatch = new Map<string, { deaths: number; diedAt: number }>();
 
 export function noteRosterDeaths(rows: Array<{ steamId: string; deaths: number }>) {
   const now = Date.now();
@@ -525,8 +525,8 @@ async function run(act: boolean) {
       settings,
       viaBot ? "Бот ещё не прислал состав." : "Сервер не ответил.",
       viaBot
-        ? "Сайт к игровому серверу не подключён. Состав присылает бот, обычно раз в минуту."
-        : "Состав сейчас не прочитался.",
+        ? "На хосте сайта RCON нет — состав и переводы идут через Discord-бота (раз в минуту). Если пусто дольше минуты — рестартни бота в MASSPAS."
+        : "RCON с хоста не ответил. Проверь GAME_SERVER_* в .env или дождись пуша от бота.",
     );
     return "";
   }

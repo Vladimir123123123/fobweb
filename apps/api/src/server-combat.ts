@@ -10,7 +10,7 @@ import { steamProfile, wardogsHours } from "./steam.js";
 
 const HOT_KILLS = 15;
 const TEN_MINUTES = 10 * 60 * 1000;
-const PUSH_TTL = 3 * 60 * 1000;
+const PUSH_TTL = 5 * 60 * 1000;
 const PLAYABLE = ["lonestar", "valkyra", "manticore"] as const;
 const killTicks: Array<{ at: number; kills: number }> = [];
 const killFeed: Array<{ at: number; name: string; faction: string; gained: number }> = [];
