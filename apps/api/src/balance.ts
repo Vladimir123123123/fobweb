@@ -7,6 +7,7 @@ import { sideKeyOf } from "./sides.js";
 import {
   balanceGaps,
   normalizeSettings,
+  PLAYABLE_OPTIONS,
   planBalance,
   reasonText,
   tagFromName,
@@ -14,6 +15,7 @@ import {
   type BalancePlayer,
   type BalanceSettings,
   type BalanceSide,
+  type PlayableSide,
 } from "./balance-plan.js";
 
 type LiveSide = {
@@ -194,18 +196,31 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     canMove = true;
     canMoveNote = "Состав присылает бот. Переводы уйдут через него.";
   }
-  const playing = playingFactions(factionRows, roster.map((player) => ({
-    steamId: player.steamId,
-    name: player.name,
-    kills: 0,
-    deaths: 0,
-    faction: player.faction,
-  })));
-  const sides: BalanceSide[] = playing.flatMap((row) => {
-    const key = sideKeyOf(row.name);
-    if (!key) return [];
-    return [{ key, name: row.name, score: row.score }];
-  });
+  const named = (key: PlayableSide) => PLAYABLE_OPTIONS.find((row) => row.key === key)?.name || key;
+  const scoreOf = (key: PlayableSide) => {
+    const row = factionRows.find((faction) => sideKeyOf(faction.name) === key);
+    return { name: row?.name || named(key), score: row?.score ?? 0 };
+  };
+  let sides: BalanceSide[];
+  if (settings.playable.length === 2) {
+    sides = settings.playable.map((key) => {
+      const row = scoreOf(key);
+      return { key, name: row.name, score: row.score };
+    });
+  } else {
+    const playing = playingFactions(factionRows, roster.map((player) => ({
+      steamId: player.steamId,
+      name: player.name,
+      kills: 0,
+      deaths: 0,
+      faction: player.faction,
+    })));
+    sides = playing.flatMap((row) => {
+      const key = sideKeyOf(row.name);
+      if (!key) return [];
+      return [{ key, name: row.name, score: row.score }];
+    });
+  }
   const liveId = liveMatchId();
   const clock = liveId
     ? await sql<Array<{ match_id: string; map_name: string }>>`
@@ -236,7 +251,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const coolRows = ids.length && settings.cooldownMin > 0
     ? await sql.unsafe<Array<{ steam_id: string }>>(
       `SELECT steam_id FROM balance_log
-       WHERE ok = 1 AND reason IN ('count', 'tag', 'elo')
+       WHERE ok = 1 AND reason IN ('count', 'tag', 'elo', 'side')
          AND created_at > NOW() - INTERVAL ${settings.cooldownMin} MINUTE
          AND steam_id IN (${marks(ids)})`,
       ids,
@@ -255,10 +270,8 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const minuteOf = new Map(minuteRows.map((row) => [String(row.steam_id), Number(row.minutes) || 0]));
   const cooled = new Set(coolRows.map((row) => String(row.steam_id)));
   const squadOf = new Map(squadRows.map((row) => [String(row.steam_id), String(row.tag || "")]));
-  const sideKeys = new Set(sides.map((side) => side.key));
   const players: BalancePlayer[] = roster.flatMap((player) => {
-    const side = sideKeyOf(player.faction);
-    if (!side || !sideKeys.has(side)) return [];
+    const side = sideKeyOf(player.faction) || String(player.faction || "").trim().toLowerCase() || "other";
     const card = eloOf.get(player.steamId);
     const bracket = tagFromName(player.name);
     const site = String(squadOf.get(player.steamId) || "").replace(/[^A-Za-zА-Яа-яЁё0-9]/g, "").slice(0, 8).toUpperCase();
@@ -278,7 +291,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const counted = matchId
     ? await sql<{ n: number }[]>`
       SELECT CAST(COUNT(*) AS SIGNED) AS n FROM balance_log
-      WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo')
+      WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo', 'side')
     `
     : [{ n: 0 }];
   return {

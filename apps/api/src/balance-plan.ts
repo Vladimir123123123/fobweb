@@ -7,8 +7,12 @@
  * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO или дележ тега.
  */
 
+export type PlayableSide = "lonestar" | "valkyra" | "manticore";
+
 export type BalanceSettings = {
   enabled: boolean;
+  /** Ровно две играбельные стороны. Пусто — автовыбор как раньше. */
+  playable: PlayableSide[];
   minPlayers: number;
   countGap: number;
   sustainSec: number;
@@ -29,6 +33,7 @@ export type BalanceSettings = {
 
 export const BALANCE_DEFAULTS: BalanceSettings = {
   enabled: false,
+  playable: [],
   minPlayers: 20,
   countGap: 3,
   sustainSec: 60,
@@ -47,6 +52,12 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   whisper: "Вас перевели на {team}: {reason}",
 };
 
+export const PLAYABLE_OPTIONS: Array<{ key: PlayableSide; name: string }> = [
+  { key: "lonestar", name: "Lonestar" },
+  { key: "valkyra", name: "Valkyra" },
+  { key: "manticore", name: "Manticore" },
+];
+
 export type BalanceSide = { key: string; name: string; score: number };
 
 export type BalancePlayer = {
@@ -60,7 +71,7 @@ export type BalancePlayer = {
   cooled: boolean;
 };
 
-export type BalanceReason = "count" | "tag" | "elo";
+export type BalanceReason = "count" | "tag" | "elo" | "side";
 
 export type BalanceMove = {
   steamId: string;
@@ -87,6 +98,7 @@ const REASON_TEXT: Record<BalanceReason, string> = {
   count: "стороны разошлись по людям",
   tag: "тег собран на одной стороне",
   elo: "средний рейтинг сторон разошёлся",
+  side: "сторона неиграбельна в этом матче",
 };
 
 export function reasonText(reason: BalanceReason) {
@@ -104,6 +116,15 @@ function clampInt(value: unknown, min: number, max: number, fallback: number) {
   return Math.max(min, Math.min(max, Math.round(parsed)));
 }
 
+function normalizePlayable(raw: unknown): PlayableSide[] {
+  const allowed = new Set<PlayableSide>(["lonestar", "valkyra", "manticore"]);
+  if (!Array.isArray(raw)) return [];
+  const keys = [...new Set(
+    raw.map((item) => String(item || "").toLowerCase().trim()).filter((key): key is PlayableSide => allowed.has(key as PlayableSide)),
+  )];
+  return keys.length === 2 ? keys : [];
+}
+
 export function normalizeSettings(raw: unknown): BalanceSettings {
   const body = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const base = BALANCE_DEFAULTS;
@@ -113,6 +134,7 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
   const whisper = String(body.whisper ?? base.whisper).replace(/\s+/g, " ").trim().slice(0, 180);
   return {
     enabled: body.enabled === true,
+    playable: normalizePlayable(body.playable),
     minPlayers: clampInt(body.minPlayers, 0, 120, base.minPlayers),
     countGap: clampInt(body.countGap, 1, 40, base.countGap),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
@@ -165,13 +187,18 @@ export function planBalance(input: {
   const gaps = balanceGaps(sides, players, settings);
   const empty = (note: string): BalancePlan => ({ moves: [], note, gaps });
   if (sides.length < 2) return empty("В матче меньше двух сторон.");
-  const playing = players.filter((player) => sides.some((side) => side.key === player.side));
-  if (playing.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
+  const playableKeys = new Set(sides.map((side) => side.key));
+  const onPlayable = players.filter((player) => playableKeys.has(player.side));
+  const exilePool = players.filter((player) => !playableKeys.has(player.side));
+  if (onPlayable.length + exilePool.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
   const scores = sides.map((side) => side.score);
   const lead = spread(scores);
-  if (settings.skipLead > 0 && lead >= settings.skipLead) return empty("Счёт разошёлся, людей не трогаем.");
-  if (settings.nearCap > 0 && input.scoreCap > 0 && Math.max(...scores) >= input.scoreCap - settings.nearCap) {
-    return empty("Матч близок к концу, людей не трогаем.");
+  const freezeBalance = (settings.skipLead > 0 && lead >= settings.skipLead)
+    || (settings.nearCap > 0 && input.scoreCap > 0 && Math.max(...scores) >= input.scoreCap - settings.nearCap);
+  if (freezeBalance && !exilePool.length) {
+    return empty(settings.skipLead > 0 && lead >= settings.skipLead
+      ? "Счёт разошёлся, людей не трогаем."
+      : "Матч близок к концу, людей не трогаем.");
   }
   const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
   if (room <= 0) return empty("Лимит переводов на этот матч исчерпан.");
@@ -193,12 +220,29 @@ export function planBalance(input: {
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
     if (player.cooled || taken.has(player.steamId)) return false;
+    if (reason === "side") return true;
     if (reason === "elo" && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
     if (reason === "count" && gaps.count >= settings.severeCount) return true;
     if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
     if (reason === "tag") return true;
     return false;
+  }
+
+  /** С неиграбельной стороны — на более слабую из двух, чтобы перевес оставался ≤ 1. */
+  function pickPlayableHome() {
+    const ranked = [...sides].sort((left, right) => {
+      const byCount = on(left.key).length - on(right.key).length;
+      return byCount || left.key.localeCompare(right.key);
+    });
+    const light = ranked[0];
+    const heavy = ranked[1] || ranked[0];
+    if (!light) return null;
+    const afterLight = on(light.key).length + 1;
+    const heavyCount = on(heavy.key).length;
+    if (Math.abs(afterLight - heavyCount) <= 1) return light;
+    if (on(heavy.key).length < on(light.key).length) return heavy;
+    return light;
   }
 
   function sendOrder(from: string, to: string) {
@@ -220,12 +264,27 @@ export function planBalance(input: {
       tag: player.tag,
       from,
       to,
-      fromName: nameOf(from),
+      fromName: nameOf(from) || from || "вне сторон",
       toName: nameOf(to),
       reason,
       detail,
       elo: player.elo,
     });
+  }
+
+  for (const player of exilePool) {
+    if (budget < 1) break;
+    if (!movable(player, "side")) continue;
+    const home = pickPlayableHome();
+    if (!home) break;
+    const fromLabel = nameOf(player.side) || player.side || "вне сторон";
+    apply(player, home.key, "side", `${fromLabel} → ${nameOf(home.key)}, перевес сторон ≤ 1`);
+  }
+  if (freezeBalance) {
+    if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
+    return empty(settings.skipLead > 0 && lead >= settings.skipLead
+      ? "Счёт разошёлся, людей не трогаем."
+      : "Матч близок к концу, людей не трогаем.");
   }
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {

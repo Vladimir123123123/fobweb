@@ -238,9 +238,15 @@ export function getStaticPaths() {
       </section>
       <section class="desk" data-desk="balance" hidden>
         <h2>Автобаланс</h2>
-        <p class="note">Стороны сводятся по людям, по массе тегов и по среднему ELO. Если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги. Когда мелких не хватает, крупный делится до своей доли. Если на противоположной стороне тегов уже столько же, никого не трогаем. Новичок этого матча не едет, пока разрыв не дойдёт до отдельного порога. Пока галка снята, ниже только расчёт: на сервер перевод не уходит.</p>
+        <p class="note">Выбери ровно две играбельные стороны — с третьей людей перенесёт на более слабую из двух (перевес не больше 1). Пустой выбор — авто как раньше. Дальше сводит людей, теги и средний ELO. Пока галка «Баланс» снята, ниже только расчёт.</p>
         <form id="balance-form" class="guide-form balance-form">
           <label class="check"><input id="balance-enabled" type="checkbox"> Баланс включён</label>
+          <fieldset class="balance-playable">
+            <legend>Играбельные стороны (ровно 2)</legend>
+            <label class="check"><input type="checkbox" name="balance-side" value="lonestar"> Lonestar</label>
+            <label class="check"><input type="checkbox" name="balance-side" value="valkyra"> Valkyra</label>
+            <label class="check"><input type="checkbox" name="balance-side" value="manticore"> Manticore</label>
+          </fieldset>
           <div class="balance-grid" id="balance-fields"></div>
           <label>Личное сообщение<input id="balance-whisper" maxlength="180"></label>
           <p class="note">В тексте можно оставить {team} — сторона, и {reason} — почему перевели.</p>
@@ -696,14 +702,14 @@ export function getStaticPaths() {
       ["skipLead", "Пауза при отрыве счёта", "0 — не смотреть на счёт. Иначе при таком отрыве никого не трогаем."],
       ["nearCap", "Очков до конца матча", "0 — не смотреть. Иначе у потолка счёта баланс замолкает."],
     ];
-    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", blocked: "стоп" };
+    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", side: "сторона", blocked: "стоп" };
     const balanceWhen = (value: string) => {
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return "";
       return date.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     };
     const paintBalance = (board: {
-      settings: Record<string, string | number | boolean>;
+      settings: Record<string, string | number | boolean | string[]>;
       log: Array<Record<string, string | number | boolean | null>>;
       live: {
         matchId?: string; map?: string; canMove?: boolean; canMoveNote?: string; note?: string;
@@ -717,6 +723,10 @@ export function getStaticPaths() {
       if (enabled) enabled.checked = board.settings.enabled === true;
       const whisper = gate.querySelector<HTMLInputElement>("#balance-whisper");
       if (whisper && document.activeElement !== whisper) whisper.value = String(board.settings.whisper || "");
+      const playable = Array.isArray(board.settings.playable) ? board.settings.playable.map(String) : [];
+      for (const box of gate.querySelectorAll<HTMLInputElement>('input[name="balance-side"]')) {
+        box.checked = playable.includes(box.value);
+      }
       for (const [key] of balanceFields) {
         const input = gate.querySelector<HTMLInputElement>(`#balance-${key}`);
         if (!input || document.activeElement === input) continue;
@@ -768,9 +778,15 @@ export function getStaticPaths() {
     gate.querySelector("#balance-form")?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const note = gate.querySelector("#balance-save-note");
-      const body: Record<string, string | number | boolean> = {
+      const playable = [...gate.querySelectorAll<HTMLInputElement>('input[name="balance-side"]:checked')].map((box) => box.value);
+      if (playable.length !== 0 && playable.length !== 2) {
+        if (note) note.textContent = "Отметь ровно две играбельные стороны — или сними все для авто.";
+        return;
+      }
+      const body: Record<string, string | number | boolean | string[]> = {
         enabled: Boolean(gate.querySelector<HTMLInputElement>("#balance-enabled")?.checked),
         whisper: gate.querySelector<HTMLInputElement>("#balance-whisper")?.value || "",
+        playable,
       };
       for (const [key] of balanceFields) body[key] = Number(gate.querySelector<HTMLInputElement>(`#balance-${key}`)?.value);
       const response = await fetch("/api/admin/balance", {

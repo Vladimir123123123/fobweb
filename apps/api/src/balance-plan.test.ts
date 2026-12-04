@@ -170,4 +170,25 @@ assert.equal(tagFromName("Волк"), "");
   assert.match(result.note, /ждём/);
 }
 
+{
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = fill(3, "manticore", 40);
+  const result = plan([...home, ...exile], { maxMovesPerPass: 4, minPlayers: 4 });
+  assert.equal(result.moves.length, 3);
+  assert.equal(result.moves.every((move) => move.reason === "side"), true);
+  assert.equal(result.moves.every((move) => move.to === "lonestar" || move.to === "valkyra"), true);
+  const after = { lonestar: 5, valkyra: 5 };
+  for (const move of result.moves) after[move.to as "lonestar" | "valkyra"] += 1;
+  assert.equal(Math.abs(after.lonestar - after.valkyra) <= 1, true);
+}
+
+{
+  const home = [...fill(8, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = [person(40, { side: "manticore" })];
+  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].to, "valkyra");
+  assert.equal(result.moves[0].reason, "side");
+}
+
 console.log("balance-plan: ok");
