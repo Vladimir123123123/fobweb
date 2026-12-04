@@ -482,6 +482,33 @@ CREATE TABLE IF NOT EXISTS shop_revokes (
   created_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS balance_settings (
+  id tinyint NOT NULL PRIMARY KEY,
+  body text NOT NULL,
+  updated_at datetime(3) NOT NULL DEFAULT current_timestamp(3) ON UPDATE current_timestamp(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS balance_log (
+  id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  match_id varchar(80) NOT NULL DEFAULT '',
+  map_name varchar(80) NOT NULL DEFAULT '',
+  steam_id varchar(20) NOT NULL DEFAULT '',
+  persona varchar(80) NOT NULL DEFAULT '',
+  tag varchar(16) NOT NULL DEFAULT '',
+  from_faction varchar(40) NOT NULL DEFAULT '',
+  to_faction varchar(40) NOT NULL DEFAULT '',
+  reason varchar(16) NOT NULL DEFAULT '',
+  detail varchar(240) NOT NULL DEFAULT '',
+  from_count smallint NOT NULL DEFAULT 0,
+  to_count smallint NOT NULL DEFAULT 0,
+  from_elo smallint NOT NULL DEFAULT 0,
+  to_elo smallint NOT NULL DEFAULT 0,
+  ok tinyint NOT NULL DEFAULT 1,
+  KEY balance_log_match (match_id, id),
+  KEY balance_log_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS game_reserves (
   id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
   steam_id varchar(20) NOT NULL,

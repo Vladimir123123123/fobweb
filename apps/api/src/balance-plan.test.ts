@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { BALANCE_DEFAULTS, planBalance, tagFromName, type BalancePlayer, type BalanceSettings, type BalanceSide } from "./balance-plan.js";
+
+const sides: BalanceSide[] = [
+  { key: "lonestar", name: "Lonestar", score: 10 },
+  { key: "valkyra", name: "Valkyra", score: 10 },
+];
+
+function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
+  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, ...patch };
+}
+
+function person(index: number, patch: Partial<BalancePlayer> = {}): BalancePlayer {
+  return {
+    steamId: `7656119${String(index).padStart(10, "0")}`,
+    name: `Игрок ${index}`,
+    side: "lonestar",
+    tag: "",
+    elo: 1000,
+    games: 10,
+    minutes: 30,
+    cooled: false,
+    ...patch,
+  };
+}
+
+function fill(count: number, side: string, start: number, patch: Partial<BalancePlayer> = {}) {
+  return Array.from({ length: count }, (_, index) => person(start + index, { side, ...patch }));
+}
+
+const held = { count: 999, tag: 999, elo: 999 };
+const quiet = { count: 0, tag: 0, elo: 0 };
+
+function plan(players: BalancePlayer[], patch: Partial<BalanceSettings> = {}, extra: Partial<Parameters<typeof planBalance>[0]> = {}) {
+  return planBalance({
+    settings: settings(patch),
+    sides,
+    players,
+    scoreCap: 1000,
+    movesThisMatch: 0,
+    held,
+    ...extra,
+  });
+}
+
+const tagOf = (moves: { tag: string; to: string; reason: string }[], reason: string) =>
+  moves.filter((move) => move.reason === reason && move.tag).map((move) => move.tag);
+
+assert.equal(tagFromName("  [fob] Волк"), "FOB");
+assert.equal(tagFromName("Волк"), "");
+
+{
+  const even = [...fill(10, "lonestar", 1), ...fill(10, "valkyra", 20)];
+  const result = plan(even);
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /допусках/);
+}
+
+{
+  const fresh = fill(18, "lonestar", 1, { minutes: 1 });
+  const veterans = fill(2, "lonestar", 30, { minutes: 40 });
+  const other = fill(14, "valkyra", 40);
+  const result = plan([...fresh, ...veterans, ...other], { countGap: 3, severeCount: 8, maxMovesPerPass: 2 });
+  assert.deepEqual(result.moves.map((move) => move.steamId), veterans.map((player) => player.steamId));
+  assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
+}
+
+{
+  const fresh = fill(24, "lonestar", 1, { minutes: 1 });
+  const other = fill(20, "valkyra", 40);
+  const result = plan([...fresh, ...other], { countGap: 3, severeCount: 8 });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /новичк/);
+}
+
+{
+  const cooled = person(1, { side: "lonestar", cooled: true });
+  const ready = person(2, { side: "lonestar" });
+  const other = fill(18, "valkyra", 10);
+  const rest = fill(20, "lonestar", 40);
+  const result = plan([cooled, ready, ...rest, ...other], { maxMovesPerPass: 1, countGap: 3 });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].steamId, ready.steamId);
+}
+
+{
+  const big = fill(15, "lonestar", 1, { tag: "BIG" });
+  const small = [
+    ...fill(2, "lonestar", 20, { tag: "AA" }),
+    ...fill(2, "lonestar", 22, { tag: "BB" }),
+    ...fill(2, "lonestar", 24, { tag: "CC" }),
+  ];
+  const other = fill(21, "valkyra", 40);
+  const first = plan([...big, ...small, ...other], { maxMovesPerPass: 12, tagSlack: 3, tagSplitAt: 8, smallTagMax: 6 });
+  const sent = first.moves.filter((move) => move.reason === "tag" && move.to === "valkyra");
+  assert.deepEqual(tagOf(sent, "tag").sort(), ["AA", "AA", "BB", "BB", "CC", "CC"]);
+  assert.equal(first.moves.some((move) => move.tag === "BIG"), false);
+  assert.equal(first.moves.filter((move) => move.detail.startsWith("встречный")).length, 6);
+
+  const placed = new Map([...big, ...small, ...other].map((player) => [player.steamId, player.side]));
+  for (const move of first.moves) placed.set(move.steamId, move.to);
+  const secondPlayers = [...big, ...small, ...other].map((player) => ({ ...player, side: placed.get(player.steamId) || player.side }));
+  const second = plan(secondPlayers, { maxMovesPerPass: 4, tagSlack: 3, tagSplitAt: 8, smallTagMax: 6 });
+  const split = second.moves.filter((move) => move.tag === "BIG" && move.to === "valkyra");
+  assert.equal(split.length, 2);
+  assert.equal(second.moves.filter((move) => move.tag === "AA").length, 0);
+}
+
+{
+  const big = fill(15, "lonestar", 1, { tag: "BIG" });
+  const restA = fill(5, "lonestar", 20);
+  const restB = fill(20, "valkyra", 40);
+  const result = plan([...big, ...restA, ...restB], { maxMovesPerPass: 4, tagSplitAt: 8, tagSlack: 3 });
+  assert.equal(result.moves.filter((move) => move.tag === "BIG" && move.to === "valkyra").length, 2);
+  assert.equal(result.moves.filter((move) => move.detail.startsWith("встречный")).length, 2);
+}
+
+{
+  const clanA = fill(15, "lonestar", 1, { tag: "BIG" });
+  const clanB = fill(15, "valkyra", 20, { tag: "FOX" });
+  const result = plan([...clanA, ...clanB], { tagSlack: 3, tagSplitAt: 8, maxMovesPerPass: 8 });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /допусках/);
+}
+
+{
+  const high = [1400, 1300, 1100, 1000].map((elo, index) => person(index + 1, { side: "lonestar", elo, games: 10 }));
+  const newbie = person(9, { side: "lonestar", elo: 1700, games: 0 });
+  const low = [900, 950, 1000, 1050].map((elo, index) => person(index + 20, { side: "valkyra", elo, games: 10 }));
+  const result = plan([...high, newbie, ...low], { eloGap: 50, maxMovesPerPass: 2 });
+  assert.equal(result.moves.length, 2);
+  assert.equal(result.moves[0].steamId, high[0].steamId);
+  assert.equal(result.moves[1].steamId, low[0].steamId);
+  assert.equal(result.moves.every((move) => move.reason === "elo"), true);
+}
+
+{
+  const high = fill(4, "lonestar", 1, { elo: 1100 });
+  const low = fill(4, "valkyra", 10, { elo: 1080 });
+  const result = plan([...high, ...low], { eloGap: 50 });
+  assert.equal(result.moves.length, 0);
+}
+
+{
+  const stacked = [...fill(20, "lonestar", 1), ...fill(10, "valkyra", 30)];
+  const lead = plan(stacked, { skipLead: 50 }, { sides: [
+    { key: "lonestar", name: "Lonestar", score: 400 },
+    { key: "valkyra", name: "Valkyra", score: 100 },
+  ] });
+  assert.equal(lead.moves.length, 0);
+  assert.match(lead.note, /Счёт/);
+  const late = plan(stacked, { nearCap: 40 }, { scoreCap: 500, sides: [
+    { key: "lonestar", name: "Lonestar", score: 470 },
+    { key: "valkyra", name: "Valkyra", score: 200 },
+  ] });
+  assert.equal(late.moves.length, 0);
+  assert.match(late.note, /концу/);
+}
+
+{
+  const stacked = [...fill(20, "lonestar", 1), ...fill(10, "valkyra", 30)];
+  const result = plan(stacked, { maxMovesPerMatch: 2 }, { movesThisMatch: 2 });
+  assert.match(result.note, /Лимит/);
+}
+
+{
+  const stacked = [...fill(20, "lonestar", 1), ...fill(10, "valkyra", 30)];
+  const result = plan(stacked, { sustainSec: 60, countGap: 3 }, { held: quiet });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /ждём/);
+}
+
+console.log("balance-plan: ok");

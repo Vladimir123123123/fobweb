@@ -193,6 +193,10 @@ async function touchPresence(matchId: string, steamId: string, name: string, at:
 
 // ───── Кто сейчас в матче: список игроков с сервера, а не только события входа ─────
 let currentMatch = "";
+
+export function liveMatchId() {
+  return currentMatch;
+}
 const finished: string[] = [];
 const tracked = new Map<string, string>();
 

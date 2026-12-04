@@ -13,6 +13,7 @@ import { feedSamples, reconcileOpenMatches } from "./match-history.js";
 import { bansFromPayload, punishmentsFor, rememberBans, syncBans } from "./punishments.js";
 import { acceptFeed, feedAuthorized, recentKills } from "./kill-feed.js";
 import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivity } from "./server-combat.js";
+import { balanceBoard, balanceTick, saveBalanceSettings } from "./balance.js";
 import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, rewardPing, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
@@ -2753,6 +2754,16 @@ app.post("/api/shop/:id", async (request, reply) => {
   return publicShop(steamId);
 });
 
+app.get("/api/admin/balance", async (request, reply) => {
+  if (!(await isAdmin(steamIdOf(request)))) return notFound(reply);
+  return balanceBoard();
+});
+
+app.patch("/api/admin/balance", async (request, reply) => {
+  if (!(await isAdmin(steamIdOf(request)))) return notFound(reply);
+  return { ok: true, settings: await saveBalanceSettings(asObject(request.body)) };
+});
+
 app.get("/api/admin/shop", async (request, reply) => {
   if (!(await isAdmin(steamIdOf(request)))) return notFound(reply);
   return adminShop();
@@ -3231,7 +3242,7 @@ setInterval(() => {
   dumpDatabase().then(() => report("копия базы")).catch((error) => report("копия базы", error));
 }, 24 * 60 * 60 * 1000);
 await app.listen({ port: config.port, host: "0.0.0.0" });
-console.log(`FOB API слушает ${config.port}. Модули: игроки, сквады, квесты, рейтинг, сервер, бой, магазин.`);
+console.log(`FOB API слушает ${config.port}. Модули: игроки, сквады, квесты, рейтинг, сервер, бой, магазин, баланс.`);
 const pullCombat = () => ingestCombat().then(() => report("бой")).catch((error) => report("бой", error));
 pullCombat();
 setInterval(pullCombat, 20_000).unref();
@@ -3245,4 +3256,7 @@ setInterval(pullMatches, 3 * 60_000).unref();
 const pullBans = () => syncBans().then(() => report("баны")).catch((error) => report("баны", error));
 pullBans();
 setInterval(pullBans, 60_000).unref();
+const pullBalance = () => balanceTick().then((line) => { if (line) report(line); }).catch((error) => report("баланс", error));
+pullBalance();
+setInterval(pullBalance, 45_000).unref();
 refreshPublicCareers().then(() => report("карьера")).catch((error) => report("карьера", error));

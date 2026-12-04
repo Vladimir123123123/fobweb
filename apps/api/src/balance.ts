@@ -1,0 +1,445 @@
+import { config } from "./config.js";
+import { sql } from "./db.js";
+import { ELO_START } from "./elo.js";
+import { liveMatchId } from "./match-history.js";
+import { playingFactions } from "./server-combat.js";
+import { sideKeyOf } from "./sides.js";
+import {
+  balanceGaps,
+  normalizeSettings,
+  planBalance,
+  reasonText,
+  tagFromName,
+  type BalanceMove,
+  type BalancePlayer,
+  type BalanceSettings,
+  type BalanceSide,
+} from "./balance-plan.js";
+
+type LiveSide = {
+  name: string;
+  count: number;
+  avgElo: number;
+  tags: Array<{ tag: string; count: number }>;
+};
+
+type LiveView = {
+  at: string;
+  matchId: string;
+  map: string;
+  canMove: boolean;
+  canMoveNote: string;
+  enabled: boolean;
+  note: string;
+  gaps: { count: number; elo: number; tag: number };
+  held: { count: number; tag: number; elo: number };
+  sides: LiveSide[];
+  planned: Array<{ name: string; tag: string; from: string; to: string; reason: string; detail: string }>;
+};
+
+type Scene = {
+  settings: BalanceSettings;
+  matchId: string;
+  map: string;
+  scoreCap: number;
+  canMove: boolean;
+  canMoveNote: string;
+  sides: BalanceSide[];
+  players: BalancePlayer[];
+  movesThisMatch: number;
+};
+
+const since = { count: 0, tag: 0, elo: 0 };
+const failedUntil = new Map<string, number>();
+const blockedLogged = new Set<string>();
+let watchMatch = "";
+let view: LiveView | null = null;
+let busy = false;
+let routes: string[] | null = null;
+let routesAt = 0;
+
+function heldSeconds(active: boolean, key: "count" | "tag" | "elo") {
+  if (!active) {
+    since[key] = 0;
+    return 0;
+  }
+  if (!since[key]) since[key] = Date.now();
+  return (Date.now() - since[key]) / 1000;
+}
+
+async function rcon(method: string, path: string, body?: unknown) {
+  if (!config.rconHost || !config.rconPassword) return { ok: false, status: 0, json: null as unknown };
+  const response = await fetch(`http://${config.rconHost}:${config.rconPort}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${config.rconPassword}`,
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      "User-Agent": "FOB-site",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  const json = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, json };
+}
+
+async function patchRoutes() {
+  if (routes && Date.now() - routesAt < 5 * 60_000) return routes;
+  const got = await rcon("GET", "/v1/capabilities");
+  if (!got.ok || !got.json || typeof got.json !== "object") return routes ?? [];
+  const list = Array.isArray((got.json as { routes?: unknown }).routes)
+    ? (got.json as { routes: unknown[] }).routes.map((item) => String(item))
+    : [];
+  routes = list;
+  routesAt = Date.now();
+  return list;
+}
+
+export async function readBalanceSettings(): Promise<BalanceSettings> {
+  const rows = await sql<Array<{ body: string }>>`SELECT body FROM balance_settings WHERE id = 1`;
+  if (!rows[0]) return normalizeSettings({});
+  try {
+    return normalizeSettings(JSON.parse(String(rows[0].body || "{}")));
+  } catch {
+    return normalizeSettings({});
+  }
+}
+
+export async function saveBalanceSettings(raw: unknown) {
+  const settings = normalizeSettings(raw);
+  const body = JSON.stringify(settings);
+  await sql`
+    INSERT INTO balance_settings (id, body) VALUES (1, ${body})
+    ON DUPLICATE KEY UPDATE body = VALUES(body), updated_at = NOW(3)
+  `;
+  return settings;
+}
+
+async function readLog() {
+  return sql<Array<Record<string, unknown>>>`
+    SELECT id, created_at, match_id, map_name, steam_id, persona, tag,
+      from_faction, to_faction, reason, detail, from_count, to_count, from_elo, to_elo, ok
+    FROM balance_log
+    ORDER BY id DESC
+    LIMIT 80
+  `;
+}
+
+function marks(ids: string[]) {
+  return ids.map(() => "?").join(", ");
+}
+
+async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
+  if (!config.rconHost || !config.rconPassword) return null;
+  const [statusGot, playersGot, routeList] = await Promise.all([
+    rcon("GET", "/v1/status"),
+    rcon("GET", "/v1/players"),
+    patchRoutes(),
+  ]);
+  if (!playersGot.ok || !playersGot.json || typeof playersGot.json !== "object") return null;
+  const status = statusGot.json && typeof statusGot.json === "object" ? statusGot.json as Record<string, unknown> : {};
+  const factionRows = Array.isArray(status.factionScores) ? status.factionScores.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const name = String(row.name || "").trim();
+    if (!name) return [];
+    const score = Number(row.score);
+    return [{ name, score: Number.isFinite(score) ? Math.round(score) : 0 }];
+  }) : [];
+  const rawPlayers = Array.isArray((playersGot.json as { players?: unknown }).players)
+    ? (playersGot.json as { players: unknown[] }).players
+    : [];
+  const roster = rawPlayers.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const steamId = String(row.steamId || "").trim();
+    if (!/^\d{17}$/.test(steamId)) return [];
+    return [{
+      steamId,
+      name: String(row.name || "").trim().slice(0, 80),
+      faction: String(row.faction || "").trim().slice(0, 40),
+    }];
+  });
+  const playing = playingFactions(factionRows, roster.map((player) => ({
+    steamId: player.steamId,
+    name: player.name,
+    kills: 0,
+    deaths: 0,
+    faction: player.faction,
+  })));
+  const sides: BalanceSide[] = playing.flatMap((row) => {
+    const key = sideKeyOf(row.name);
+    if (!key) return [];
+    return [{ key, name: row.name, score: row.score }];
+  });
+  const liveId = liveMatchId();
+  const clock = liveId
+    ? await sql<Array<{ match_id: string; map_name: string }>>`
+      SELECT match_id, map_name FROM match_clock WHERE match_id = ${liveId}
+    `
+    : await sql<Array<{ match_id: string; map_name: string }>>`
+      SELECT match_id, map_name FROM match_clock
+      WHERE started_at > NOW() - INTERVAL 4 HOUR
+      ORDER BY started_at DESC
+      LIMIT 1
+    `;
+  const matchId = liveId || String(clock[0]?.match_id || "");
+  const map = String(status.map || clock[0]?.map_name || "").slice(0, 80);
+  const ids = roster.map((player) => player.steamId);
+  const eloRows = ids.length
+    ? await sql.unsafe<Array<{ steam_id: string; rating: number; games: number }>>(
+      `SELECT steam_id, rating, games FROM player_elo WHERE steam_id IN (${marks(ids)})`,
+      ids,
+    )
+    : [];
+  const minuteRows = ids.length && matchId
+    ? await sql.unsafe<Array<{ steam_id: string; minutes: number | null }>>(
+      `SELECT steam_id, TIMESTAMPDIFF(MINUTE, first_seen, NOW()) AS minutes
+       FROM match_presence WHERE match_id = ? AND steam_id IN (${marks(ids)})`,
+      [matchId, ...ids],
+    )
+    : [];
+  const coolRows = ids.length && settings.cooldownMin > 0
+    ? await sql.unsafe<Array<{ steam_id: string }>>(
+      `SELECT steam_id FROM balance_log
+       WHERE ok = 1 AND reason IN ('count', 'tag', 'elo')
+         AND created_at > NOW() - INTERVAL ${settings.cooldownMin} MINUTE
+         AND steam_id IN (${marks(ids)})`,
+      ids,
+    )
+    : [];
+  const squadRows = ids.length
+    ? await sql.unsafe<Array<{ steam_id: string; tag: string }>>(
+      `SELECT m.steam_id, s.tag
+       FROM squad_members m
+       JOIN squads s ON s.id = m.squad_id
+       WHERE m.status = 'member' AND s.status = 'approved' AND m.steam_id IN (${marks(ids)})`,
+      ids,
+    )
+    : [];
+  const eloOf = new Map(eloRows.map((row) => [String(row.steam_id), row]));
+  const minuteOf = new Map(minuteRows.map((row) => [String(row.steam_id), Number(row.minutes) || 0]));
+  const cooled = new Set(coolRows.map((row) => String(row.steam_id)));
+  const squadOf = new Map(squadRows.map((row) => [String(row.steam_id), String(row.tag || "")]));
+  const sideKeys = new Set(sides.map((side) => side.key));
+  const players: BalancePlayer[] = roster.flatMap((player) => {
+    const side = sideKeyOf(player.faction);
+    if (!side || !sideKeys.has(side)) return [];
+    const card = eloOf.get(player.steamId);
+    const bracket = tagFromName(player.name);
+    const site = String(squadOf.get(player.steamId) || "").replace(/[^A-Za-zА-Яа-яЁё0-9]/g, "").slice(0, 8).toUpperCase();
+    const failed = (failedUntil.get(player.steamId) || 0) > Date.now();
+    return [{
+      steamId: player.steamId,
+      name: player.name || player.steamId,
+      side,
+      tag: bracket || (site.length >= 2 ? site : ""),
+      elo: card ? Math.round(Number(card.rating) || ELO_START) : ELO_START,
+      games: card ? Math.max(0, Math.round(Number(card.games) || 0)) : 0,
+      minutes: minuteOf.get(player.steamId) ?? 0,
+      cooled: cooled.has(player.steamId) || failed,
+    }];
+  });
+  const counted = matchId
+    ? await sql<{ n: number }[]>`
+      SELECT CAST(COUNT(*) AS SIGNED) AS n FROM balance_log
+      WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo')
+    `
+    : [{ n: 0 }];
+  const canMove = routeList.some((route) => /patch\s+\/v1\/players\//i.test(route));
+  return {
+    settings,
+    matchId,
+    map,
+    scoreCap: Number(status.scoreCap) || 0,
+    canMove,
+    canMoveNote: canMove ? "Сервер принимает смену стороны." : "Сервер не принимает смену стороны. Переводы не уйдут, расчёт ниже всё равно виден.",
+    sides,
+    players,
+    movesThisMatch: Number(counted[0]?.n) || 0,
+  };
+}
+
+function paint(scene: Scene, note: string, planned: BalanceMove[], held: LiveView["held"]): LiveView {
+  const sides = scene.sides.map((side) => {
+    const people = scene.players.filter((player) => player.side === side.key);
+    const tags = new Map<string, number>();
+    for (const player of people) {
+      if (!player.tag) continue;
+      tags.set(player.tag, (tags.get(player.tag) ?? 0) + 1);
+    }
+    const avg = people.length ? Math.round(people.reduce((sum, player) => sum + player.elo, 0) / people.length) : 0;
+    return {
+      name: side.name,
+      count: people.length,
+      avgElo: avg,
+      tags: [...tags.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0])).map(([tag, count]) => ({ tag, count })),
+    };
+  });
+  return {
+    at: new Date().toISOString(),
+    matchId: scene.matchId,
+    map: scene.map,
+    canMove: scene.canMove,
+    canMoveNote: scene.canMoveNote,
+    enabled: scene.settings.enabled,
+    note,
+    gaps: balanceGaps(scene.sides, scene.players, scene.settings),
+    held,
+    sides,
+    planned: planned.map((move) => ({
+      name: move.name,
+      tag: move.tag,
+      from: move.fromName,
+      to: move.toName,
+      reason: move.reason,
+      detail: move.detail,
+    })),
+  };
+}
+
+async function writeLog(scene: Scene, move: BalanceMove, ok: boolean) {
+  const fromCount = scene.players.filter((player) => player.side === move.from).length;
+  const toCount = scene.players.filter((player) => player.side === move.to).length;
+  const avg = (key: string) => {
+    const people = scene.players.filter((player) => player.side === key);
+    if (!people.length) return 0;
+    return Math.round(people.reduce((sum, player) => sum + player.elo, 0) / people.length);
+  };
+  await sql`
+    INSERT INTO balance_log (
+      match_id, map_name, steam_id, persona, tag, from_faction, to_faction, reason, detail,
+      from_count, to_count, from_elo, to_elo, ok
+    ) VALUES (
+      ${scene.matchId}, ${scene.map}, ${move.steamId}, ${move.name}, ${move.tag},
+      ${move.fromName}, ${move.toName}, ${move.reason}, ${move.detail.slice(0, 240)},
+      ${fromCount}, ${toCount}, ${avg(move.from)}, ${avg(move.to)}, ${ok ? 1 : 0}
+    )
+  `;
+}
+
+function whisper(settings: BalanceSettings, move: BalanceMove) {
+  return settings.whisper
+    .replaceAll("{team}", move.toName)
+    .replaceAll("{reason}", reasonText(move.reason))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}
+
+async function applyMove(scene: Scene, move: BalanceMove) {
+  const sent = await rcon("PATCH", `/v1/players/${move.steamId}`, { faction: move.toName });
+  if (!sent.ok) {
+    failedUntil.set(move.steamId, Date.now() + 2 * 60_000);
+    await writeLog(scene, move, false);
+    if (sent.status === 404 || sent.status === 405) {
+      routes = [];
+      routesAt = Date.now();
+    }
+    return false;
+  }
+  await writeLog(scene, move, true);
+  const text = whisper(scene.settings, move);
+  if (text) await rcon("POST", `/v1/players/${move.steamId}/message`, { message: text }).catch(() => undefined);
+  return true;
+}
+
+async function run(act: boolean) {
+  const settings = await readBalanceSettings();
+  if (!config.rconHost || !config.rconPassword) {
+    view = {
+      at: new Date().toISOString(),
+      matchId: "",
+      map: "",
+      canMove: false,
+      canMoveNote: "RCON не настроен.",
+      enabled: settings.enabled,
+      note: "Нет доступа к игровому серверу.",
+      gaps: { count: 0, elo: 0, tag: 0 },
+      held: { count: 0, tag: 0, elo: 0 },
+      sides: [],
+      planned: [],
+    };
+    return "";
+  }
+  const scene = await loadScene(settings);
+  if (!scene) {
+    view = {
+      at: new Date().toISOString(),
+      matchId: "",
+      map: "",
+      canMove: false,
+      canMoveNote: "Сервер не ответил.",
+      enabled: settings.enabled,
+      note: "Состав сейчас не прочитался.",
+      gaps: { count: 0, elo: 0, tag: 0 },
+      held: { count: 0, tag: 0, elo: 0 },
+      sides: [],
+      planned: [],
+    };
+    return "";
+  }
+  if (scene.matchId !== watchMatch) {
+    watchMatch = scene.matchId;
+    since.count = 0;
+    since.tag = 0;
+    since.elo = 0;
+    blockedLogged.clear();
+  }
+  const gaps = balanceGaps(scene.sides, scene.players, settings);
+  const held = {
+    count: Math.round(heldSeconds(gaps.count >= settings.countGap, "count")),
+    tag: Math.round(heldSeconds(gaps.tag > settings.tagSlack, "tag")),
+    elo: Math.round(heldSeconds(gaps.elo >= settings.eloGap, "elo")),
+  };
+  const planned = planBalance({
+    settings,
+    sides: scene.sides,
+    players: scene.players,
+    scoreCap: scene.scoreCap,
+    movesThisMatch: scene.movesThisMatch,
+    held,
+  });
+  const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";
+  view = paint(scene, `${prefix}${planned.note}`.trim(), planned.moves, held);
+  if (!act || !settings.enabled || !planned.moves.length) return "";
+  if (!scene.canMove) {
+    if (scene.matchId && !blockedLogged.has(scene.matchId)) {
+      blockedLogged.add(scene.matchId);
+      await sql`
+        INSERT INTO balance_log (match_id, map_name, reason, detail, ok)
+        VALUES (${scene.matchId}, ${scene.map}, 'blocked', ${scene.canMoveNote}, 0)
+      `;
+    }
+    return "";
+  }
+  let done = 0;
+  for (const move of planned.moves) {
+    const ok = await applyMove(scene, move);
+    if (!ok) break;
+    done += 1;
+  }
+  return done ? `баланс ${done}` : "";
+}
+
+async function refresh(act: boolean) {
+  if (busy) return "";
+  busy = true;
+  try {
+    return await run(act);
+  } finally {
+    busy = false;
+  }
+}
+
+export async function balanceBoard() {
+  await refresh(false);
+  const settings = await readBalanceSettings();
+  const log = await readLog();
+  return { settings, log, live: view };
+}
+
+export async function balanceTick() {
+  return refresh(true);
+}

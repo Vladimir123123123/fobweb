@@ -1,0 +1,376 @@
+/** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
+ *
+ * Теги: если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги,
+ * но только пока на исходной стороне тегов всё ещё больше. Когда мелких не хватает,
+ * крупный делится, пока массы не сойдутся. Если чужая сторона уже набрала ту же массу, никого не трогаем.
+ * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
+ * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO или дележ тега.
+ */
+
+export type BalanceSettings = {
+  enabled: boolean;
+  minPlayers: number;
+  countGap: number;
+  sustainSec: number;
+  eloGap: number;
+  newGraceMin: number;
+  cooldownMin: number;
+  maxMovesPerPass: number;
+  maxMovesPerMatch: number;
+  tagSplitAt: number;
+  smallTagMax: number;
+  tagSlack: number;
+  severeCount: number;
+  severeElo: number;
+  skipLead: number;
+  nearCap: number;
+  whisper: string;
+};
+
+export const BALANCE_DEFAULTS: BalanceSettings = {
+  enabled: false,
+  minPlayers: 20,
+  countGap: 3,
+  sustainSec: 60,
+  eloGap: 50,
+  newGraceMin: 8,
+  cooldownMin: 30,
+  maxMovesPerPass: 4,
+  maxMovesPerMatch: 12,
+  tagSplitAt: 8,
+  smallTagMax: 6,
+  tagSlack: 3,
+  severeCount: 8,
+  severeElo: 150,
+  skipLead: 0,
+  nearCap: 40,
+  whisper: "Вас перевели на {team}: {reason}",
+};
+
+export type BalanceSide = { key: string; name: string; score: number };
+
+export type BalancePlayer = {
+  steamId: string;
+  name: string;
+  side: string;
+  tag: string;
+  elo: number;
+  games: number;
+  minutes: number;
+  cooled: boolean;
+};
+
+export type BalanceReason = "count" | "tag" | "elo";
+
+export type BalanceMove = {
+  steamId: string;
+  name: string;
+  tag: string;
+  from: string;
+  to: string;
+  fromName: string;
+  toName: string;
+  reason: BalanceReason;
+  detail: string;
+  elo: number;
+};
+
+export type BalanceGaps = { count: number; elo: number; tag: number };
+
+export type BalancePlan = {
+  moves: BalanceMove[];
+  note: string;
+  gaps: BalanceGaps;
+};
+
+const REASON_TEXT: Record<BalanceReason, string> = {
+  count: "стороны разошлись по людям",
+  tag: "тег собран на одной стороне",
+  elo: "средний рейтинг сторон разошёлся",
+};
+
+export function reasonText(reason: BalanceReason) {
+  return REASON_TEXT[reason];
+}
+
+export function tagFromName(name: string) {
+  const found = String(name || "").match(/\[\s*([A-Za-zА-Яа-яЁё0-9]{2,8})\s*\]/);
+  return found ? found[1].toUpperCase() : "";
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(parsed)));
+}
+
+export function normalizeSettings(raw: unknown): BalanceSettings {
+  const body = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const base = BALANCE_DEFAULTS;
+  const tagSplitAt = clampInt(body.tagSplitAt, 4, 40, base.tagSplitAt);
+  let smallTagMax = clampInt(body.smallTagMax, 1, 20, base.smallTagMax);
+  if (smallTagMax >= tagSplitAt) smallTagMax = tagSplitAt - 1;
+  const whisper = String(body.whisper ?? base.whisper).replace(/\s+/g, " ").trim().slice(0, 180);
+  return {
+    enabled: body.enabled === true,
+    minPlayers: clampInt(body.minPlayers, 0, 120, base.minPlayers),
+    countGap: clampInt(body.countGap, 1, 40, base.countGap),
+    sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
+    eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
+    newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
+    cooldownMin: clampInt(body.cooldownMin, 0, 180, base.cooldownMin),
+    maxMovesPerPass: clampInt(body.maxMovesPerPass, 1, 12, base.maxMovesPerPass),
+    maxMovesPerMatch: clampInt(body.maxMovesPerMatch, 1, 40, base.maxMovesPerMatch),
+    tagSplitAt,
+    smallTagMax,
+    tagSlack: clampInt(body.tagSlack, 0, 20, base.tagSlack),
+    severeCount: clampInt(body.severeCount, 2, 50, base.severeCount),
+    severeElo: clampInt(body.severeElo, 40, 500, base.severeElo),
+    skipLead: clampInt(body.skipLead, 0, 5000, base.skipLead),
+    nearCap: clampInt(body.nearCap, 0, 500, base.nearCap),
+    whisper: whisper || base.whisper,
+  };
+}
+
+function average(list: BalancePlayer[]) {
+  if (!list.length) return 0;
+  return list.reduce((sum, player) => sum + player.elo, 0) / list.length;
+}
+
+function spread(values: number[]) {
+  if (!values.length) return 0;
+  return Math.max(...values) - Math.min(...values);
+}
+
+export function balanceGaps(sides: BalanceSide[], players: BalancePlayer[], settings: BalanceSettings): BalanceGaps {
+  if (sides.length < 2) return { count: 0, elo: 0, tag: 0 };
+  const on = (key: string) => players.filter((player) => player.side === key);
+  const counts = sides.map((side) => on(side.key).length);
+  const elos = sides.flatMap((side, index) => counts[index] > 0 ? [average(on(side.key))] : []);
+  const masses = sides.map((side) => on(side.key).filter((player) => player.tag).length);
+  return { count: spread(counts), elo: Math.round(spread(elos)), tag: spread(masses) };
+}
+
+export function planBalance(input: {
+  settings: BalanceSettings;
+  sides: BalanceSide[];
+  players: BalancePlayer[];
+  scoreCap: number;
+  movesThisMatch: number;
+  held: { count: number; tag: number; elo: number };
+}): BalancePlan {
+  const settings = input.settings;
+  const sides = input.sides;
+  const players = input.players.map((player) => ({ ...player }));
+  const gaps = balanceGaps(sides, players, settings);
+  const empty = (note: string): BalancePlan => ({ moves: [], note, gaps });
+  if (sides.length < 2) return empty("В матче меньше двух сторон.");
+  const playing = players.filter((player) => sides.some((side) => side.key === player.side));
+  if (playing.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
+  const scores = sides.map((side) => side.score);
+  const lead = spread(scores);
+  if (settings.skipLead > 0 && lead >= settings.skipLead) return empty("Счёт разошёлся, людей не трогаем.");
+  if (settings.nearCap > 0 && input.scoreCap > 0 && Math.max(...scores) >= input.scoreCap - settings.nearCap) {
+    return empty("Матч близок к концу, людей не трогаем.");
+  }
+  const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
+  if (room <= 0) return empty("Лимит переводов на этот матч исчерпан.");
+
+  const placed = new Map(players.map((player) => [player.steamId, player.side]));
+  const taken = new Set<string>();
+  const moves: BalanceMove[] = [];
+  let budget = Math.min(settings.maxMovesPerPass, room);
+  const nameOf = (key: string) => sides.find((side) => side.key === key)?.name || key;
+  const on = (key: string) => players.filter((player) => placed.get(player.steamId) === key);
+  const countGapNow = () => spread(sides.map((side) => on(side.key).length));
+  const mass = (key: string) => on(key).filter((player) => player.tag).length;
+  const tagSize = (tag: string) => (tag ? players.filter((player) => player.tag === tag).length : 0);
+  const capOf = (size: number) => Math.max(1, Math.ceil(size / sides.length));
+  const atomic = (player: BalancePlayer) => {
+    const size = tagSize(player.tag);
+    return size >= 2 && size <= settings.smallTagMax;
+  };
+
+  function movable(player: BalancePlayer, reason: BalanceReason) {
+    if (player.cooled || taken.has(player.steamId)) return false;
+    if (reason === "elo" && player.games <= 0) return false;
+    if (player.minutes >= settings.newGraceMin) return true;
+    if (reason === "count" && gaps.count >= settings.severeCount) return true;
+    if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
+    if (reason === "tag") return true;
+    return false;
+  }
+
+  function sendOrder(from: string, to: string) {
+    const highLeaves = average(on(from)) >= average(on(to));
+    return (left: BalancePlayer, right: BalancePlayer) => {
+      const byElo = highLeaves ? right.elo - left.elo : left.elo - right.elo;
+      return byElo || left.steamId.localeCompare(right.steamId);
+    };
+  }
+
+  function apply(player: BalancePlayer, to: string, reason: BalanceReason, detail: string) {
+    const from = placed.get(player.steamId) || player.side;
+    placed.set(player.steamId, to);
+    taken.add(player.steamId);
+    budget -= 1;
+    moves.push({
+      steamId: player.steamId,
+      name: player.name,
+      tag: player.tag,
+      from,
+      to,
+      fromName: nameOf(from),
+      toName: nameOf(to),
+      reason,
+      detail,
+      elo: player.elo,
+    });
+  }
+
+  function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
+    const pool = on(side)
+      .filter((player) => movable(player, reason) && !atomic(player) && (reason !== "tag" || !player.tag))
+      .sort(sendOrder(side, join));
+    if (pool.length < count) return null;
+    return pool.slice(0, count);
+  }
+
+  /** Целый мелкий тег. Крупный, который можно делить, сюда не попадает. */
+  function wholeSmallTags(side: string) {
+    const buckets = new Map<string, BalancePlayer[]>();
+    for (const player of on(side)) {
+      if (!atomic(player)) continue;
+      const list = buckets.get(player.tag) ?? [];
+      list.push(player);
+      buckets.set(player.tag, list);
+    }
+    return [...buckets.values()]
+      .filter((group) => group.length === tagSize(group[0].tag))
+      .sort((left, right) => left.length - right.length || left[0].tag.localeCompare(right[0].tag));
+  }
+
+  function moveGroup(group: BalancePlayer[], to: string, reason: BalanceReason, detail: string, backs?: BalancePlayer[]) {
+    const from = placed.get(group[0].steamId) || group[0].side;
+    if (from === to) return false;
+    const oldGap = countGapNow();
+    const nextCounts = sides.map((side) => {
+      let count = on(side.key).length;
+      if (side.key === from) count -= group.length;
+      if (side.key === to) count += group.length;
+      return count;
+    });
+    const oneWay = spread(nextCounts) < oldGap;
+    if (oneWay) {
+      if (budget < group.length) return false;
+      for (const player of group) apply(player, to, reason, detail);
+      return true;
+    }
+    const returning = backs ?? pickReturnees(to, group.length, reason, from);
+    if (!returning || returning.length !== group.length || budget < group.length * 2) return false;
+    for (const player of group) apply(player, to, reason, detail);
+    for (const player of returning) apply(player, from, reason, "встречный перевод, чтобы число людей не разъехалось");
+    return true;
+  }
+
+  const fullest = () => [...sides].sort((left, right) => on(right.key).length - on(left.key).length || left.key.localeCompare(right.key))[0];
+  const emptiest = () => [...sides].sort((left, right) => on(left.key).length - on(right.key).length || left.key.localeCompare(right.key))[0];
+  const tagHeavy = () => [...sides].sort((left, right) => mass(right.key) - mass(left.key) || left.key.localeCompare(right.key))[0];
+  const tagLight = () => [...sides].sort((left, right) => mass(left.key) - mass(right.key) || left.key.localeCompare(right.key))[0];
+  const massGap = () => mass(tagHeavy().key) - mass(tagLight().key);
+
+  let waited = "";
+  if (gaps.count >= settings.countGap && input.held.count >= settings.sustainSec) {
+    while (budget > 0 && countGapNow() >= settings.countGap) {
+      const heavy = fullest();
+      const light = emptiest();
+      const detail = `людей ${on(heavy.key).length} против ${on(light.key).length}`;
+      const chunk = wholeSmallTags(heavy.key).find((group) => (
+        mass(heavy.key) - group.length > mass(light.key)
+        && group.length <= budget
+        && group.every((player) => movable(player, "count"))
+      ));
+      if (chunk && moveGroup(chunk, light.key, "count", `${detail}, тег [${chunk[0].tag}] целиком`)) continue;
+      const person = on(heavy.key)
+        .filter((player) => movable(player, "count") && !atomic(player))
+        .sort(sendOrder(heavy.key, light.key))[0];
+      if (!person || !moveGroup([person], light.key, "count", detail)) break;
+    }
+  } else if (gaps.count >= settings.countGap) {
+    waited = `По людям разрыв ${gaps.count}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.count))} с.`;
+  }
+
+  const tagReady = gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
+  if (tagReady && budget > 0 && massGap() > settings.tagSlack) {
+    const counter = wholeSmallTags(tagHeavy().key).filter((group) => mass(tagHeavy().key) - group.length > mass(tagLight().key));
+    for (const group of counter) {
+      if (massGap() <= settings.tagSlack || budget < 1) break;
+      if (!group.every((player) => movable(player, "tag"))) continue;
+      moveGroup(group, tagLight().key, "tag", `мелкий тег [${group[0].tag}] на сторону с меньшей массой тегов`);
+    }
+    while (massGap() > settings.tagSlack && budget > 0) {
+      const from = tagHeavy();
+      const piles = new Map<string, BalancePlayer[]>();
+      for (const player of on(from.key)) {
+        if (tagSize(player.tag) < settings.tagSplitAt) continue;
+        const list = piles.get(player.tag) ?? [];
+        list.push(player);
+        piles.set(player.tag, list);
+      }
+      const pile = [...piles.entries()].sort((left, right) => right[1].length - left[1].length || left[0].localeCompare(right[0]))[0];
+      if (!pile) break;
+      const [tag, members] = pile;
+      const overflow = members.length - capOf(tagSize(tag));
+      if (overflow <= 0) break;
+      const person = members
+        .filter((player) => movable(player, "tag") && placed.get(player.steamId) === from.key)
+        .sort(sendOrder(from.key, tagLight().key))[0];
+      if (!person) break;
+      const light = tagLight();
+      const moved = moveGroup(
+        [person],
+        light.key,
+        "tag",
+        `тег [${tag}] ${members.length} из ${tagSize(tag)}, доля на сторону ${capOf(tagSize(tag))}`,
+      );
+      if (!moved) break;
+    }
+  } else if (gaps.tag > settings.tagSlack && !waited) {
+    waited = `По тегам разрыв ${gaps.tag}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.tag))} с.`;
+  }
+
+  const eloReady = gaps.elo >= settings.eloGap && input.held.elo >= settings.sustainSec;
+  if (eloReady && budget >= 2) {
+    const ranked = [...sides].filter((side) => on(side.key).length).sort((left, right) => average(on(right.key)) - average(on(left.key)));
+    const high = ranked[0];
+    const low = ranked[ranked.length - 1];
+    if (high && low && high.key !== low.key) {
+      const before = Math.abs(average(on(high.key)) - average(on(low.key)));
+      let best: { high: BalancePlayer; low: BalancePlayer; gap: number } | null = null;
+      for (const left of on(high.key)) {
+        if (!movable(left, "elo") || atomic(left)) continue;
+        for (const right of on(low.key)) {
+          if (!movable(right, "elo") || atomic(right) || left.steamId === right.steamId) continue;
+          const highList = on(high.key).map((player) => player.steamId === left.steamId ? right : player);
+          const lowList = on(low.key).map((player) => player.steamId === right.steamId ? left : player);
+          const gap = Math.abs(average(highList) - average(lowList));
+          if (gap >= before - 0.5) continue;
+          if (!best || gap < best.gap) best = { high: left, low: right, gap };
+        }
+      }
+      if (best) {
+        const detail = `средний ELO ${Math.round(average(on(high.key)))} против ${Math.round(average(on(low.key)))}`;
+        moveGroup([best.high], low.key, "elo", detail, [best.low]);
+      }
+    }
+  } else if (gaps.elo >= settings.eloGap && !waited && !moves.length) {
+    waited = `По ELO разрыв ${gaps.elo}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.elo))} с.`;
+  }
+
+  if (moves.length) return { moves, note: `К переводу ${moves.length}.`, gaps };
+  if (waited) return empty(waited);
+  if (gaps.count >= settings.countGap || gaps.tag > settings.tagSlack || gaps.elo >= settings.eloGap) {
+    return empty("Разрыв есть, но переводить некого без реальной причины: новички матча, недавний перевод или мелкий тег нельзя делить.");
+  }
+  return empty("Стороны в допусках.");
+}

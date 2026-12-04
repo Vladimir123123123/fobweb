@@ -84,6 +84,7 @@ export function getStaticPaths() {
         <button type="button" data-desk="builds">Сборки</button>
         <button type="button" data-desk="quests">Квесты</button>
         <button type="button" data-desk="shop">Магазин</button>
+        <button type="button" data-desk="balance">Баланс</button>
         <button type="button" data-desk="access">Доступ</button>
       </nav>
       <section class="desk" data-desk="home">
@@ -235,6 +236,25 @@ export function getStaticPaths() {
         <h2>Последние покупки</h2>
         <div class="desk-list" id="shop-orders"></div>
       </section>
+      <section class="desk" data-desk="balance" hidden>
+        <h2>Автобаланс</h2>
+        <p class="note">Стороны сводятся по людям, по массе тегов и по среднему ELO. Если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги. Когда мелких не хватает, крупный делится до своей доли. Если на противоположной стороне тегов уже столько же, никого не трогаем. Новичок этого матча не едет, пока разрыв не дойдёт до отдельного порога. Пока галка снята, ниже только расчёт: на сервер перевод не уходит.</p>
+        <form id="balance-form" class="guide-form balance-form">
+          <label class="check"><input id="balance-enabled" type="checkbox"> Баланс включён</label>
+          <div class="balance-grid" id="balance-fields"></div>
+          <label>Личное сообщение<input id="balance-whisper" maxlength="180"></label>
+          <p class="note">В тексте можно оставить {team} — сторона, и {reason} — почему перевели.</p>
+          <div class="row">
+            <button class="btn" type="submit">Сохранить</button>
+            <button class="btn ghost" id="balance-refresh" type="button">Обновить состав</button>
+          </div>
+          <p id="balance-save-note" class="note"></p>
+        </form>
+        <div id="balance-live"></div>
+        <h2>Журнал переводов</h2>
+        <p class="note">Строка помнит матч, в котором перевод сработал.</p>
+        <div class="desk-list" id="balance-log"></div>
+      </section>
       <section class="desk" data-desk="access" hidden>
         <h2>Топ сезона ${esc(String(data.season ?? ""))}</h2>
         <p class="note">В этом сезоне снимков: ${data.seasonPlayers ?? 0}. Кнопка стирает только текущий сезон. Сезон 2 остаётся.</p>
@@ -251,6 +271,7 @@ export function getStaticPaths() {
       gate.querySelectorAll<HTMLButtonElement>("#desk-nav button").forEach((button) => button.classList.toggle("on", button.dataset.desk === name));
       if (name === "quests") loadQuests();
       if (name === "shop") loadShop();
+      if (name === "balance") loadBalance();
     };
     gate.querySelector("#clan-slot-form")?.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -658,5 +679,108 @@ export function getStaticPaths() {
         loadShop();
       }
     });
+    const balanceFields: Array<[string, string, string]> = [
+      ["minPlayers", "Минимум людей", "Ниже этого баланс молчит."],
+      ["countGap", "Разрыв по людям", "Столько лишних на одной стороне уже повод."],
+      ["sustainSec", "Держать, секунд", "Разрыв должен продержаться, прежде чем кого-то трогать."],
+      ["eloGap", "Разрыв среднего ELO", "Стороны сводятся, когда средний рейтинг разошёлся сильнее."],
+      ["newGraceMin", "Новичок матча, минут", "Столько он уже в этом матче. Раньше его не трогаем."],
+      ["severeCount", "Крупный разрыв по людям", "При таком разрыве новичка всё же можно перевести."],
+      ["severeElo", "Крупный разрыв ELO", "При таком разрыве рейтинга новичка можно менять."],
+      ["cooldownMin", "Пауза игрока, минут", "Одного и того же не кидаем из стороны в сторону."],
+      ["maxMovesPerPass", "За проход, человек", "Сколько людей трогаем за один заход. Обмен считается с обеих сторон."],
+      ["maxMovesPerMatch", "За матч, человек", "Дальше в этом матче баланс останавливается."],
+      ["tagSplitAt", "Делить тег от, человек", "Тег меньше этого уходит только целиком."],
+      ["smallTagMax", "Мелкий тег до, человек", "Такой тег не режем: он едет целиком, как противовес."],
+      ["tagSlack", "Допуск тегов, человек", "Насколько массы тегов могут отличаться, и это ещё норма."],
+      ["skipLead", "Пауза при отрыве счёта", "0 — не смотреть на счёт. Иначе при таком отрыве никого не трогаем."],
+      ["nearCap", "Очков до конца матча", "0 — не смотреть. Иначе у потолка счёта баланс замолкает."],
+    ];
+    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", blocked: "стоп" };
+    const balanceWhen = (value: string) => {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return date.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    };
+    const paintBalance = (board: {
+      settings: Record<string, string | number | boolean>;
+      log: Array<Record<string, string | number | boolean | null>>;
+      live: {
+        matchId?: string; map?: string; canMove?: boolean; canMoveNote?: string; note?: string;
+        gaps?: { count: number; elo: number; tag: number };
+        held?: { count: number; tag: number; elo: number };
+        sides?: Array<{ name: string; count: number; avgElo: number; tags: Array<{ tag: string; count: number }> }>;
+        planned?: Array<{ name: string; tag: string; from: string; to: string; reason: string; detail: string }>;
+      } | null;
+    }) => {
+      const enabled = gate.querySelector<HTMLInputElement>("#balance-enabled");
+      if (enabled) enabled.checked = board.settings.enabled === true;
+      const whisper = gate.querySelector<HTMLInputElement>("#balance-whisper");
+      if (whisper && document.activeElement !== whisper) whisper.value = String(board.settings.whisper || "");
+      for (const [key] of balanceFields) {
+        const input = gate.querySelector<HTMLInputElement>(`#balance-${key}`);
+        if (!input || document.activeElement === input) continue;
+        input.value = String(board.settings[key] ?? "");
+      }
+      const live = board.live;
+      const liveBox = gate.querySelector("#balance-live");
+      if (liveBox) {
+        const gaps = live?.gaps;
+        const held = live?.held;
+        const sides = (live?.sides || []).map((side) => {
+          const tags = side.tags.map((tag) => `[${esc(tag.tag)}] ${tag.count}`).join(", ") || "тегов нет";
+          return `<article class="balance-side"><b>${esc(side.name)}</b><p>${side.count} людей · ELO ${side.avgElo}</p><p>${tags}</p></article>`;
+        }).join("");
+        const planned = (live?.planned || []).map((move) => `<div class="desk-row"><p class="grow">${esc(move.name)}${move.tag ? ` [${esc(move.tag)}]` : ""} · ${esc(move.from)} → ${esc(move.to)}</p><span class="desk-state">${esc(reasonName[move.reason] || move.reason)}</span><p>${esc(move.detail)}</p></div>`).join("");
+        liveBox.innerHTML = `
+          <h2>Сейчас на сервере</h2>
+          <p class="note">${esc(live?.canMoveNote || "Состав ещё не прочитан.")}${live?.matchId ? ` Матч ${esc(live.matchId)}.` : " Матч ещё не размечен."}${live?.map ? ` Карта ${esc(live.map)}.` : ""}</p>
+          <p class="note">${esc(live?.note || "")}</p>
+          ${gaps ? `<p class="note">Разрыв: люди ${gaps.count}, теги ${gaps.tag}, ELO ${gaps.elo}. Держится: люди ${held?.count ?? 0} с, теги ${held?.tag ?? 0} с, ELO ${held?.elo ?? 0} с.</p>` : ""}
+          <div class="balance-sides">${sides || "<p class=\"note\">Игроков на сторонах нет.</p>"}</div>
+          ${planned ? `<h2>Ближайший перевод</h2><div class="desk-list">${planned}</div>` : ""}
+        `;
+      }
+      const log = gate.querySelector("#balance-log");
+      if (log) {
+        log.innerHTML = board.log.map((row) => {
+          const who = String(row.persona || row.steam_id || "сервер");
+          const tag = row.tag ? ` [${esc(String(row.tag))}]` : "";
+          const path = row.from_faction ? `${esc(String(row.from_faction))} → ${esc(String(row.to_faction))}` : "";
+          const failed = Number(row.ok) === 0 ? " · не вышло" : "";
+          return `<div class="desk-row"><p class="grow">${balanceWhen(String(row.created_at || ""))} · ${esc(who)}${tag} ${path}</p><span class="desk-state">${esc(reasonName[String(row.reason)] || String(row.reason))}${failed}</span><p>${esc(String(row.detail || ""))}${row.match_id ? ` · матч ${esc(String(row.match_id))}` : ""}</p></div>`;
+        }).join("") || "<p class=\"note\">Переводов ещё не было.</p>";
+      }
+    };
+    const loadBalance = async () => {
+      const box = gate.querySelector("#balance-fields");
+      if (box && !box.childElementCount) {
+        box.innerHTML = balanceFields.map(([key, title, hint]) => `<label>${title}<input id="balance-${key}" type="number" min="0" step="1" required><small>${hint}</small></label>`).join("");
+      }
+      const board = await fetch("/api/admin/balance").then((response) => response.ok ? response.json() : null);
+      if (!board) {
+        const note = gate.querySelector("#balance-save-note");
+        if (note) note.textContent = "Панель баланса не открылась.";
+        return;
+      }
+      paintBalance(board);
+    };
+    gate.querySelector("#balance-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const note = gate.querySelector("#balance-save-note");
+      const body: Record<string, string | number | boolean> = {
+        enabled: Boolean(gate.querySelector<HTMLInputElement>("#balance-enabled")?.checked),
+        whisper: gate.querySelector<HTMLInputElement>("#balance-whisper")?.value || "",
+      };
+      for (const [key] of balanceFields) body[key] = Number(gate.querySelector<HTMLInputElement>(`#balance-${key}`)?.value);
+      const response = await fetch("/api/admin/balance", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (note) note.textContent = response.ok ? "Сохранено." : "Не сохранились. Проверьте числа.";
+      if (response.ok) loadBalance();
+    });
+    gate.querySelector("#balance-refresh")?.addEventListener("click", () => loadBalance());
   }
 </script>

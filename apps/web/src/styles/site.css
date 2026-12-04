@@ -954,6 +954,14 @@ label.check input { width: auto; }
 .guide-notes p + p { margin-top: 10px; }
 .guide-notes ul, .guide-grid ul { margin: 12px 0 0; padding-left: 18px; display: grid; gap: 6px; }
 .guide-form { display: grid; gap: 8px; max-width: 640px; margin: 8px 0 16px; }
+.balance-form { max-width: 980px; }
+.balance-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.balance-grid label { display: grid; gap: 4px; }
+.balance-grid small { color: var(--muted); line-height: 1.35; }
+.balance-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
+.balance-side { border: 1px solid var(--line); padding: 12px; background: var(--bg-2); }
+.balance-side b { display: block; font-size: 18px; }
+.balance-side p { margin: 6px 0 0; }
 .desk-nav { display: flex; flex-wrap: wrap; gap: 0; margin: 4px 0 18px; border-bottom: 1px solid var(--line); }
 .desk-nav button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit; letter-spacing: 0.06em; text-transform: uppercase; padding: 10px 14px; cursor: pointer; }
 .desk-nav button.on { color: #fff; border-bottom-color: var(--accent); }
