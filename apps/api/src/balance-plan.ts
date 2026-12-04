@@ -1,9 +1,8 @@
 /** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
  *
  * Теги: сироты (1–2 человека тега против большинства) сначала тянем к своим.
- * Дальше: если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги,
- * но только пока на исходной стороне тегов всё ещё больше. Когда мелких не хватает,
- * крупный делится, пока массы не сойдутся. Если чужая сторона уже набрала ту же массу, никого не трогаем.
+ * Дальше по массе тегов: только целые мелкие теги. Крупный клан (FOB/KRIG) mid-match не пилим —
+ * VIP и пачки трогаем лишь при жёстком перепаде людей, когда больше некого.
  * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
  * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
  * взамен более слабого с отстающей — людей ±countGap не ломаем.
@@ -100,6 +99,8 @@ export type BalancePlayer = {
   deadOk?: boolean;
   /** Уже выдан боту/RCON перевод — не дублируем, пока висит. */
   pending?: boolean;
+  /** Личный/клановый VIP (резерв слота) — не трогаем без крайней нужды. */
+  vip?: boolean;
 };
 
 export type BalanceReason = "count" | "tag" | "elo" | "side" | "score" | "return";
@@ -307,9 +308,14 @@ export function planBalance(input: {
       if (reason === "tag") return true;
       return reason === "count" && gaps.count >= settings.severeCount;
     }
-    // Пачку с одним тегом для score/elo не рвём. Для людей — можно, но только как последний приоритет
-    // (см. preferCountMove): сначала уходят без тега и чужие одиночки.
+    // VIP mid-match не трогаем ради тегов/очков/ELO. Пачку для score/elo не рвём;
+    // мелкий тег целиком (withFriend) для массы тегов можно — крупный клан уже не пилим.
+    if (player.vip && (reason === "tag" || reason === "score" || reason === "elo")) return false;
     if ((reason === "score" || reason === "elo") && withFriend(player)) return false;
+    // Для людей VIP и пачку — только при крупном перепаде и если некого ещё (см. preferCountMove).
+    if (reason === "count" && (player.vip || withFriend(player))) {
+      if (gaps.count < settings.severeCount) return false;
+    }
     if (reason === "count" && withFriend(player) && gaps.count <= settings.countGap) return false;
     // Мелкий перепад людей — только «на базе», не одетых с поля.
     if (reason === "count" && gaps.count < settings.severeCount && !atBase(player)) return false;
@@ -324,8 +330,8 @@ export function planBalance(input: {
   }
 
   /**
-   * Кого увести с переполненной стороны: сначала без тега, потом чужие одиночки,
-   * пачку (mates ≥ 1) — только в самом конце; из пачек раньше мелкую.
+   * Кого увести с переполненной стороны: сначала без тега / не VIP,
+   * потом чужие одиночки; VIP и пачку клана — только в самом конце.
    */
   function preferCountMove(pool: BalancePlayer[]) {
     if (!pool.length) return null;
@@ -333,9 +339,10 @@ export function planBalance(input: {
       const mates = matesOnSide(player);
       const size = tagSize(player.tag);
       let band = 0;
-      if (!player.tag) band = 0;
-      else if (mates < 1) band = 1_000; // тег есть, но на стороне один
-      else band = 9_000 + mates * 100 + size; // рвём пачку последней
+      if (player.vip) band = 20_000;
+      else if (!player.tag) band = 0;
+      else if (mates < 1) band = 1_000;
+      else band = 9_000 + mates * 100 + size;
       return band + player.minutes;
     };
     return [...pool].sort((left, right) => {
@@ -501,11 +508,14 @@ export function planBalance(input: {
         ]) <= countGapNow()
       ));
       if (chunk && moveGroup(chunk, light.key, "count", `${detail}, тег [${chunk[0].tag}] целиком`)) continue;
-      // 2) Без тега / чужие одиночки. 3) Только если некого — рвём 1 из пачки (в т.ч. мелкий тег).
-      const ready = on(heavy.key).filter((player) => movable(player, "count") && !atomic(player));
-      const loners = ready.filter((player) => !withFriend(player));
-      const lastResort = on(heavy.key).filter((player) => movable(player, "count"));
-      const person = preferCountMove(loners) || preferCountMove(ready) || preferCountMove(lastResort);
+      // 2) Без тега / не VIP. 3) VIP и пачку — только если некого и перепад крупный.
+      const ready = on(heavy.key).filter((player) => (
+        movable(player, "count") && !atomic(player) && !player.vip && !withFriend(player)
+      ));
+      const lastResort = gaps.count >= settings.severeCount
+        ? on(heavy.key).filter((player) => movable(player, "count"))
+        : [];
+      const person = preferCountMove(ready) || preferCountMove(lastResort);
       if (!person || !moveGroup([person], light.key, "count", detail)) break;
     }
   } else if (needCount) {
@@ -664,40 +674,18 @@ export function planBalance(input: {
     }
   }
 
+  // Масса тегов: только целые мелкие теги без VIP. Крупный клан (FOB…) mid-match не пилим —
+  // перекос людей ловит count, вход на сторону режет лок игры.
   const tagReady = !softOnly && gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
   if (tagReady && budget > 0 && massGap() > settings.tagSlack) {
-    const counter = wholeSmallTags(tagHeavy().key).filter((group) => mass(tagHeavy().key) - group.length > mass(tagLight().key));
+    const counter = wholeSmallTags(tagHeavy().key).filter((group) => (
+      mass(tagHeavy().key) - group.length > mass(tagLight().key)
+      && group.every((player) => !player.vip)
+    ));
     for (const group of counter) {
       if (massGap() <= settings.tagSlack || budget < 1) break;
       if (!group.every((player) => movable(player, "tag"))) continue;
       moveGroup(group, tagLight().key, "tag", `мелкий тег [${group[0].tag}] на сторону с меньшей массой тегов`);
-    }
-    while (massGap() > settings.tagSlack && budget > 0) {
-      const from = tagHeavy();
-      const piles = new Map<string, BalancePlayer[]>();
-      for (const player of on(from.key)) {
-        if (tagSize(player.tag) < settings.tagSplitAt) continue;
-        const list = piles.get(player.tag) ?? [];
-        list.push(player);
-        piles.set(player.tag, list);
-      }
-      const pile = [...piles.entries()].sort((left, right) => right[1].length - left[1].length || left[0].localeCompare(right[0]))[0];
-      if (!pile) break;
-      const [tag, members] = pile;
-      const overflow = members.length - capOf(tagSize(tag));
-      if (overflow <= 0) break;
-      const person = members
-        .filter((player) => movable(player, "tag") && placed.get(player.steamId) === from.key)
-        .sort(sendOrder(from.key, tagLight().key))[0];
-      if (!person) break;
-      const light = tagLight();
-      const moved = moveGroup(
-        [person],
-        light.key,
-        "tag",
-        `тег [${tag}] ${members.length} из ${tagSize(tag)}, доля на сторону ${capOf(tagSize(tag))}`,
-      );
-      if (!moved) break;
     }
   } else if (gaps.tag > settings.tagSlack && !waited) {
     waited = `По тегам разрыв ${gaps.tag}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.tag))} с.`;

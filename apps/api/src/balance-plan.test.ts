@@ -158,9 +158,8 @@ assert.equal(tagFromName("Волк"), "");
   for (const move of first.moves) placed.set(move.steamId, move.to);
   const secondPlayers = [...big, ...small, ...other].map((player) => ({ ...player, side: placed.get(player.steamId) || player.side }));
   const second = plan(secondPlayers, { maxMovesPerPass: 4, tagSlack: 3, tagSplitAt: 8, smallTagMax: 6 });
-  const split = second.moves.filter((move) => move.tag === "BIG" && move.to === "valkyra");
-  assert.equal(split.length, 2);
-  assert.equal(second.moves.filter((move) => move.tag === "AA").length, 0);
+  // Крупный клан mid-match больше не пилим ради массы тегов.
+  assert.equal(second.moves.filter((move) => move.tag === "BIG").length, 0);
 }
 
 {
@@ -168,8 +167,7 @@ assert.equal(tagFromName("Волк"), "");
   const restA = fill(5, "lonestar", 20);
   const restB = fill(20, "valkyra", 40);
   const result = plan([...big, ...restA, ...restB], { maxMovesPerPass: 4, tagSplitAt: 8, tagSlack: 3 });
-  assert.equal(result.moves.filter((move) => move.tag === "BIG" && move.to === "valkyra").length, 2);
-  assert.equal(result.moves.filter((move) => move.detail.startsWith("встречный")).length, 2);
+  assert.equal(result.moves.filter((move) => move.tag === "BIG").length, 0);
 }
 
 {
@@ -544,7 +542,7 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Некого кроме пачки — рвём людей из тега ради баланса (иначе 8 vs 4 залипает).
+  // Некого кроме пачки и перепад крупный — тогда можно рвать FOB ради людей.
   const pack = fill(8, "lonestar", 1, { tag: "FOB", minutes: 2 });
   const other = fill(4, "valkyra", 20, { minutes: 2 });
   const result = plan([...pack, ...other], {
@@ -558,8 +556,22 @@ assert.equal(tagFromName("Волк"), "");
     scoreGap: 9999,
   });
   const peeled = result.moves.filter((move) => move.reason === "count" && move.tag === "FOB");
-  assert.ok(peeled.length >= 1, "should peel FOB for count");
+  assert.ok(peeled.length >= 1, "should peel FOB for severe count");
   assert.equal(peeled.every((move) => move.to === "valkyra"), true);
+}
+
+{
+  // VIP не трогаем при мелком перепаде, даже если он «свежий».
+  const vip = person(1, { side: "lonestar", minutes: 2, vip: true });
+  const rest = fill(21, "lonestar", 10, { minutes: 25 });
+  const other = fill(20, "valkyra", 40, { minutes: 25 });
+  const result = plan([vip, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    gearSafeMin: 6,
+    maxMovesPerPass: 2,
+  });
+  assert.equal(result.moves.some((move) => move.steamId === vip.steamId), false);
 }
 
 {

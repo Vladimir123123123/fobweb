@@ -419,10 +419,21 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       ids,
     )
     : [];
+  const vipRows = ids.length
+    ? await sql.unsafe<Array<{ steam_id: string }>>(
+      `SELECT steam_id FROM game_reserves
+       WHERE until_at > NOW(3) AND status IN ('live', 'add') AND steam_id IN (${marks(ids)})
+       UNION
+       SELECT holder_steam AS steam_id FROM squad_slots
+       WHERE until_at > NOW(3) AND holder_steam IN (${marks(ids)})`,
+      [...ids, ...ids],
+    )
+    : [];
   const eloOf = new Map(eloRows.map((row) => [String(row.steam_id), row]));
   const minuteOf = new Map(minuteRows.map((row) => [String(row.steam_id), Number(row.minutes) || 0]));
   const cooled = new Set(coolRows.map((row) => String(row.steam_id)));
   const squadOf = new Map(squadRows.map((row) => [String(row.steam_id), String(row.tag || "")]));
+  const vipOf = new Set(vipRows.map((row) => String(row.steam_id)));
   const players: BalancePlayer[] = roster.flatMap((player) => {
     const side = sideKeyOf(player.faction) || String(player.faction || "").trim().toLowerCase() || "other";
     const card = eloOf.get(player.steamId);
@@ -441,6 +452,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       cooled: cooled.has(player.steamId) || failed || handed,
       deadOk: recentlyDead(player.steamId, settings.deathWindowSec),
       pending: handed,
+      vip: vipOf.has(player.steamId),
     }];
   });
   const counted = matchId
