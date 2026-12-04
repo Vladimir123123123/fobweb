@@ -533,7 +533,8 @@ export function planBalance(input: {
   }
 
   // Сироты тега: большинство на одной стороне, 1–2 на другой → к своим (как Jabba один против пачки FOB).
-  // Без waitDeath: иначе один KRIG на чужой стороне залипает, пока не умрёт.
+  // Напрямую через apply: moveGroup при почти равных 44/43 не улучшает разрыв людей и
+  // требует встречный обмен, а waitDeath его глушит — сирота KRIG залипает на чужой стороне.
   if (!softOnly && budget > 0) {
     const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
     for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
@@ -558,8 +559,8 @@ export function planBalance(input: {
       for (const person of stray) {
         if (budget < 1 || on(home.key).length >= settings.sideCap) break;
         if (placed.get(person.steamId) !== away.key) continue;
-        moveGroup(
-          [person],
+        apply(
+          person,
           home.key,
           "tag",
           `тег [${tag}] ${orphans} сирот против ${majority}, тянем к своим`,
