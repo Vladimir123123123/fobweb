@@ -1233,7 +1233,7 @@ function boardFrom() {
     ) s ON s.steam_id = ids.steam_id
     LEFT JOIN server_combat c ON c.steam_id = ids.steam_id
     LEFT JOIN player_elo e ON e.steam_id = ids.steam_id
-    WHERE (? = '' OR COALESCE(u.persona, c.persona, '') LIKE ? OR ids.steam_id LIKE ?)
+    WHERE (? = '' OR COALESCE(u.persona, c.persona, '') LIKE ? ESCAPE '\\\\' OR ids.steam_id LIKE ? ESCAPE '\\\\')
   `;
 }
 
@@ -1319,7 +1319,8 @@ app.get("/api/ratings", async (request, reply) => {
   const query = request.query as Record<string, unknown>;
   const sort = SORTS[text(query.sort, 20)] ? text(query.sort, 20) : "elo";
   const season = text(query.season, 20) || config.season;
-  const q = text(query.q, 40).replace(/[%_]/g, "");
+  // _ и % в LIKE — маски; для ников вроде V_A_T_N_i_K экранируем, а не выкидываем.
+  const q = text(query.q, 40).replace(/[\\%_]/g, (ch) => `\\${ch}`);
   const offset = Math.min(100_000, Math.max(0, Math.trunc(Number(query.offset) || 0)));
   const limit = pageLimit(query.limit, 20, 100);
   const focus = text(query.steam, 20);

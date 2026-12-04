@@ -373,6 +373,45 @@ export async function reconcileCombat(steamIds?: string[]) {
   const limit = steamIds?.filter((id) => /^\d{17}$/.test(id));
   const where = limit?.length ? ` AND c.steam_id IN (${limit.map(() => "?").join(", ")})` : "";
   const params = limit ?? [];
+  // Игроки только из Nightwatch / фида часто без строки RCON — создаём карточку из киллов и матчей.
+  await sql.unsafe(
+    `INSERT INTO server_combat (steam_id, persona, avatar, kills, deaths, match_kills, match_deaths, faction, seen_at, first_seen)
+     SELECT ids.steam_id,
+            COALESCE(u.persona, NULL),
+            COALESCE(u.avatar, NULL),
+            COALESCE(k.kills, 0),
+            COALESCE(d.deaths, 0),
+            0, 0, NULL,
+            COALESCE(pm.last_seen, NOW(3)),
+            COALESCE(pm.first_seen, NOW(3))
+     FROM (
+       SELECT killer_steam AS steam_id FROM server_kills WHERE suicide = 0 AND killer_steam REGEXP '^[0-9]{17}$'
+       UNION
+       SELECT victim_steam AS steam_id FROM server_kills WHERE victim_steam REGEXP '^[0-9]{17}$'
+       UNION
+       SELECT steam_id FROM played_matches WHERE steam_id REGEXP '^[0-9]{17}$' AND match_key NOT LIKE 'legacy-%'
+     ) ids
+     LEFT JOIN server_combat c ON c.steam_id = ids.steam_id
+     LEFT JOIN users u ON u.steam_id = ids.steam_id
+     LEFT JOIN (
+       SELECT killer_steam AS steam_id, COUNT(*) AS kills
+       FROM server_kills WHERE suicide = 0 AND killer_steam <> ''
+       GROUP BY killer_steam
+     ) k ON k.steam_id = ids.steam_id
+     LEFT JOIN (
+       SELECT victim_steam AS steam_id, COUNT(*) AS deaths
+       FROM server_kills WHERE victim_steam <> ''
+       GROUP BY victim_steam
+     ) d ON d.steam_id = ids.steam_id
+     LEFT JOIN (
+       SELECT steam_id, MIN(ended_at) AS first_seen, MAX(ended_at) AS last_seen
+       FROM played_matches
+       WHERE ended_at IS NOT NULL
+       GROUP BY steam_id
+     ) pm ON pm.steam_id = ids.steam_id
+     WHERE c.steam_id IS NULL${limit?.length ? ` AND ids.steam_id IN (${limit.map(() => "?").join(", ")})` : ""}`,
+    params,
+  );
   await sql.unsafe(
     `UPDATE server_combat c
      JOIN (

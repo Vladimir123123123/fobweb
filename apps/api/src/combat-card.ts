@@ -143,8 +143,18 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     FROM server_combat
     WHERE steam_id = ${steamId}
   `;
-  const row = rows[0];
-  if (!row) return null;
+  // Без строки в server_combat всё равно собираем карточку: матчи Nightwatch / фид уже есть.
+  const row = rows[0] ?? {
+    kills: 0,
+    deaths: 0,
+    kd: null,
+    faction: null,
+    match_kills: 0,
+    match_deaths: 0,
+    seen_at: null,
+    first_seen: null,
+  };
+  const hasCombatRow = Boolean(rows[0]);
   const [totals, ahead, finished, shots, foes, marks, guns] = await Promise.all([
     sql<Array<{ n: number }>>`SELECT COUNT(*) AS n FROM server_combat`,
     sql<Array<{ n: number }>>`SELECT COUNT(*) AS n FROM server_combat WHERE kills > ${row.kills}`,
@@ -276,19 +286,30 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
   const eloCard = await playerElo(steamId);
   const feedKills = num(shots[0]?.kills);
   const hasFeed = feedKills > 0;
-  const kills = hasFeed ? feedKills : num(row.kills);
-  const deaths = num(deathRows[0]?.n) > 0 ? num(deathRows[0]?.n) : num(row.deaths);
+  const historyKills = history.reduce((sum, item) => sum + item.kills, 0);
+  const historyDeaths = history.reduce((sum, item) => sum + item.deaths, 0);
+  const kills = hasFeed ? feedKills : hasCombatRow ? num(row.kills) : historyKills;
+  const deaths = num(deathRows[0]?.n) > 0
+    ? num(deathRows[0]?.n)
+    : hasCombatRow
+      ? num(row.deaths)
+      : historyDeaths;
   const historyBest = history.reduce((top, item) => Math.max(top, item.kills), 0);
   const matches = history.length > 0 ? history.length : kills + deaths > 0 ? 1 : null;
   const best = Math.max(num(finished[0]?.best), num(row.match_kills), historyBest);
   const headshots = hasFeed ? num(shots[0]?.headshots) : null;
   const faction = cleanSide(favoriteRows[0]?.faction) || cleanSide(row.faction);
+  if (!hasCombatRow && !history.length && !hasFeed && !eloCard.games && kills + deaths <= 0) {
+    return null;
+  }
+  const since = iso(row.first_seen) || history.at(-1)?.endedAt || null;
+  const last = iso(row.seen_at) || history[0]?.endedAt || null;
   return {
     kills,
     deaths,
     kd: kills + deaths > 0 ? Math.round((deaths ? kills / deaths : kills) * 100) / 100 : null,
-    place: num(ahead[0]?.n) + 1,
-    of: num(totals[0]?.n),
+    place: hasCombatRow ? num(ahead[0]?.n) + 1 : Math.max(1, num(totals[0]?.n) + 1),
+    of: hasCombatRow ? num(totals[0]?.n) : num(totals[0]?.n) + 1,
     headshots,
     headshotPct: hasFeed ? Math.round((headshots! / feedKills) * 1000) / 10 : null,
     longest: hasFeed && shots[0]?.longest != null ? num(shots[0].longest) : null,
@@ -317,7 +338,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     elo: eloCard.rating,
     eloLevel: eloCard.level,
     eloGames: eloCard.games,
-    since: iso(row.first_seen),
-    last: iso(row.seen_at),
+    since,
+    last,
   };
 }
