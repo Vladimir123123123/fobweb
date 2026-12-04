@@ -191,4 +191,19 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves[0].reason, "side");
 }
 
+{
+  const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
+  const exile = [person(40, { side: "manticore", cooled: true })];
+  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].reason, "side");
+}
+
+{
+  const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
+  const exile = [person(40, { side: "manticore", pending: true })];
+  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
+  assert.equal(result.moves.length, 0);
+}
+
 console.log("balance-plan: ok");

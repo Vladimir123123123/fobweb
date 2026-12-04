@@ -69,6 +69,8 @@ export type BalancePlayer = {
   games: number;
   minutes: number;
   cooled: boolean;
+  /** Уже выдан боту/RCON перевод — не дублируем, пока висит. */
+  pending?: boolean;
 };
 
 export type BalanceReason = "count" | "tag" | "elo" | "side";
@@ -219,8 +221,10 @@ export function planBalance(input: {
   };
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
-    if (player.cooled || taken.has(player.steamId)) return false;
+    if (taken.has(player.steamId) || player.pending) return false;
+    // С неиграбельной стороны «пауза игрока» не действует: иначе после ручного возврата в зелёных застревают.
     if (reason === "side") return true;
+    if (player.cooled) return false;
     if (reason === "elo" && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
     if (reason === "count" && gaps.count >= settings.severeCount) return true;

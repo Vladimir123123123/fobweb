@@ -286,6 +286,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       games: card ? Math.max(0, Math.round(Number(card.games) || 0)) : 0,
       minutes: minuteOf.get(player.steamId) ?? 0,
       cooled: cooled.has(player.steamId) || failed || handed,
+      pending: handed,
     }];
   });
   const counted = matchId
