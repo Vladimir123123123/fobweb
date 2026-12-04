@@ -596,6 +596,74 @@ export function planBalance(input: {
     }
   }
 
+  // Друзья / мелкий тег (2..smallTagMax): одного оторванного к своим в рамках ±countGap
+  // (или обмен на человека без пачки). Пары вроде [BCE] 1↔1 классическим сиротам не попадали.
+  if (!softOnly && budget > 0) {
+    const gapAfter = (from: string, to: string) => spread(sides.map((side) => {
+      let count = on(side.key).length;
+      if (side.key === from) count -= 1;
+      if (side.key === to) count += 1;
+      return count;
+    }));
+    const reuniteFriend = (mover: BalancePlayer, from: string, to: string, tag: string) => {
+      if (budget < 1 || from === to || on(to).length >= settings.sideCap) return false;
+      if (placed.get(mover.steamId) !== from || taken.has(mover.steamId) || mover.pending) return false;
+      const oldGap = countGapNow();
+      const nextGap = gapAfter(from, to);
+      if (nextGap <= settings.countGap || nextGap < oldGap) {
+        apply(mover, to, "tag", `тег [${tag}] друзей держим вместе`);
+        return true;
+      }
+      if (budget < 2) return false;
+      const back = preferCountMove(
+        on(to).filter((row) => (
+          !taken.has(row.steamId) && !row.pending && !withFriend(row) && row.steamId !== mover.steamId
+        )),
+      );
+      if (!back) return false;
+      apply(mover, to, "tag", `тег [${tag}] друзей держим вместе`);
+      apply(back, from, "tag", "встречный, чтобы свести друзей и не разъехать людей");
+      return true;
+    };
+
+    const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
+    for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
+      if (budget < 1) break;
+      const total = tagSize(tag);
+      if (total < 2 || total > settings.smallTagMax) continue;
+      const bySide = sides.map((side) => ({
+        key: side.key,
+        people: on(side.key).filter((player) => player.tag === tag),
+      })).sort((left, right) => right.people.length - left.people.length || left.key.localeCompare(right.key));
+      const home = bySide[0];
+      const away = bySide.find((row) => row.key !== home?.key && row.people.length > 0);
+      if (!home || !away) continue;
+      // Крупные сироты (≥3) уже стянуты выше.
+      if (home.people.length >= 3) continue;
+      if (away.people.length !== 1 && home.people.length !== 1) continue;
+
+      // 1↔1: ведём с более полной стороны на более слабую.
+      if (home.people.length === 1 && away.people.length === 1) {
+        const lighter = on(home.key).length <= on(away.key).length ? home.key : away.key;
+        const heavier = lighter === home.key ? away.key : home.key;
+        const mover = (heavier === home.key ? home.people : away.people)
+          .filter((row) => !taken.has(row.steamId) && !row.pending)
+          .sort((left, right) => left.steamId.localeCompare(right.steamId))[0];
+        if (mover) reuniteFriend(mover, heavier, lighter, tag);
+        continue;
+      }
+
+      // 2↔1 / 1↔2: одиночку к двоим.
+      const dest = home.people.length >= 2 ? home : away;
+      const src = dest.key === home.key ? away : home;
+      if (src.people.length !== 1 || dest.people.length < 2) continue;
+      const mover = src.people
+        .filter((row) => !taken.has(row.steamId) && !row.pending)
+        .sort((left, right) => left.steamId.localeCompare(right.steamId))[0];
+      if (mover) reuniteFriend(mover, src.key, dest.key, tag);
+    }
+  }
+
   const tagReady = !softOnly && gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
   if (tagReady && budget > 0 && massGap() > settings.tagSlack) {
     const counter = wholeSmallTags(tagHeavy().key).filter((group) => mass(tagHeavy().key) - group.length > mass(tagLight().key));

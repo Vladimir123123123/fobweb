@@ -562,4 +562,46 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(peeled.every((move) => move.to === "valkyra"), true);
 }
 
+{
+  // Друзья [BCE] 1↔1: после плана оба на одной стороне (свести в рамках баланса).
+  const buddyA = person(1, { side: "lonestar", tag: "BCE", minutes: 20 });
+  const buddyB = person(2, { side: "valkyra", tag: "BCE", minutes: 20 });
+  const heavy = fill(20, "lonestar", 10, { minutes: 25 });
+  const light = fill(16, "valkyra", 40, { minutes: 25 });
+  const result = plan([buddyA, buddyB, ...heavy, ...light], {
+    countGap: 1,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+    maxMovesPerPass: 4,
+    gearSafeMin: 0,
+  });
+  const reunited = result.moves.filter((move) => move.tag === "BCE" && /друз/i.test(move.detail));
+  assert.ok(reunited.length >= 1, "BCE friends should reunite");
+  const sideOf = (id: string, start: string) => {
+    const last = [...result.moves].reverse().find((move) => move.steamId === id);
+    return last?.to || start;
+  };
+  assert.equal(sideOf(buddyA.steamId, "lonestar"), sideOf(buddyB.steamId, "valkyra"));
+}
+
+{
+  // 1↔1 при равных сторонах: обмен на безтегового, оба BCE вместе, люди ±1.
+  const buddyA = person(1, { side: "lonestar", tag: "BCE", minutes: 10 });
+  const buddyB = person(2, { side: "valkyra", tag: "BCE", minutes: 10 });
+  const left = fill(10, "lonestar", 10, { minutes: 5 });
+  const right = fill(10, "valkyra", 30, { minutes: 5 });
+  const result = plan([buddyA, buddyB, ...left, ...right], {
+    countGap: 1,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+    maxMovesPerPass: 4,
+    gearSafeMin: 0,
+  });
+  const friendMove = result.moves.find((move) => move.tag === "BCE" && /друз/i.test(move.detail));
+  assert.ok(friendMove, "should reunite BCE via swap");
+  assert.ok(result.moves.some((move) => /встречн/i.test(move.detail)), "needs returnee");
+}
+
 console.log("balance-plan: ok");
