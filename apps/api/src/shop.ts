@@ -48,20 +48,22 @@ export async function ensureShop() {
   await sql`
     UPDATE shop_products
     SET title = ${"Клановый слот на 30 дней"},
-        body = ${"Один слот на 30 дней из казны. Казну пополняют участники. Лидер или зам выдаёт носителя; смена через 24 часа. За рубли — тикет «Клановый VIP» в Discord."}
+        body = ${"Один слот на 30 дней из казны. Казну пополняют участники. Лидер или зам выдаёт носителя; смена через 24 часа. За рубли — тикет «Клановый VIP» в Discord."},
+        price = 5000
     WHERE kind = 'clanvip'
   `;
   await sql`
     UPDATE shop_products
-    SET body = ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}
+    SET body = ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."},
+        price = 3600
     WHERE kind = 'vip'
   `;
   const rows = await sql<Array<{ n: number }>>`SELECT CAST(COUNT(*) AS SIGNED) AS n FROM shop_products`;
   if (Number(rows[0]?.n)) return;
   await sql`
     INSERT INTO shop_products (title, body, price, kind, days, hidden, sort_order) VALUES
-    (${"VIP на 30 дней"}, ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}, 2400, ${"vip"}, 30, 0, 1),
-    (${"Клановый слот на 30 дней"}, ${"Один слот на 30 дней из казны. Казну пополняют участники. Лидер или зам выдаёт носителя; смена через 24 часа. За рубли — тикет «Клановый VIP» в Discord."}, 4800, ${"clanvip"}, 30, 0, 2)
+    (${"VIP на 30 дней"}, ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}, 3600, ${"vip"}, 30, 0, 1),
+    (${"Клановый слот на 30 дней"}, ${"Один слот на 30 дней из казны. Казну пополняют участники. Лидер или зам выдаёт носителя; смена через 24 часа. За рубли — тикет «Клановый VIP» в Discord."}, 5000, ${"clanvip"}, 30, 0, 2)
   `;
 }
 
@@ -202,6 +204,21 @@ export async function buyProduct(steamId: string, productId: number) {
     `;
     const discordId = String(linked[0]?.discord_id || "");
     if (product.kind !== "note" && !/^\d+$/.test(discordId)) return { error: "discord" as const };
+    // Двойной клик / спам: не списываем повторно, пока висит pending или только что купили.
+    if (product.kind !== "note") {
+      const recent = await tx<Array<{ id: number }>>`
+        SELECT id FROM shop_grants
+        WHERE steam_id = ${steamId}
+          AND kind = ${product.kind}
+          AND (
+            status = 'pending'
+            OR (status = 'done' AND created_at > NOW() - INTERVAL 2 MINUTE)
+          )
+        ORDER BY id DESC
+        LIMIT 1
+      `;
+      if (recent[0]) return { error: "busy" as const };
+    }
     const updated = await tx<{ affected?: number }[]>`
       UPDATE community SET coins = coins - ${price}
       WHERE steam_id = ${steamId} AND coins >= ${price}

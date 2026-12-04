@@ -130,9 +130,11 @@ import Base from "../layouts/Base.astro";
     paintShop(await response.json());
   };
   const shopErrors: Record<string, string> = {
-    discord: "Привяжи Discord в своём профиле, чтобы роль Спонсор нашлась.",
+    discord: "Привяжи Discord в своём профиле, чтобы роль Ветеран нашлась.",
     poor: "Не хватает очков.",
     closed: "Этого товара уже нет.",
+    busy: "Покупка уже идёт или только что прошла. Подожди пару минут — не жми подряд.",
+    clan: "Клановый слот покупает лидер из казны сквада.",
   };
   shop.addEventListener("click", async (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-buy]");
