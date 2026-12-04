@@ -2,7 +2,7 @@ import { config } from "./config.js";
 import { sql } from "./db.js";
 import { ELO_START } from "./elo.js";
 import { liveMatchId } from "./match-history.js";
-import { playingFactions } from "./server-combat.js";
+import { playingFactions, pushedLive } from "./server-combat.js";
 import { sideKeyOf } from "./sides.js";
 import {
   balanceGaps,
@@ -44,6 +44,7 @@ type Scene = {
   scoreCap: number;
   canMove: boolean;
   canMoveNote: string;
+  executor: "rcon" | "bot";
   sides: BalanceSide[];
   players: BalancePlayer[];
   movesThisMatch: number;
@@ -54,6 +55,9 @@ const failedUntil = new Map<string, number>();
 const blockedLogged = new Set<string>();
 let watchMatch = "";
 let view: LiveView | null = null;
+let lastPlan: { at: number; scene: Scene; moves: BalanceMove[] } | null = null;
+let offered: { scene: Scene; moves: BalanceMove[] } | null = null;
+const handedUntil = new Map<string, number>();
 let busy = false;
 let routes: string[] | null = null;
 let routesAt = 0;
@@ -130,27 +134,9 @@ function marks(ids: string[]) {
   return ids.map(() => "?").join(", ");
 }
 
-async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
-  if (!config.rconHost || !config.rconPassword) return null;
-  const [statusGot, playersGot, routeList] = await Promise.all([
-    rcon("GET", "/v1/status"),
-    rcon("GET", "/v1/players"),
-    patchRoutes(),
-  ]);
-  if (!playersGot.ok || !playersGot.json || typeof playersGot.json !== "object") return null;
-  const status = statusGot.json && typeof statusGot.json === "object" ? statusGot.json as Record<string, unknown> : {};
-  const factionRows = Array.isArray(status.factionScores) ? status.factionScores.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const row = item as Record<string, unknown>;
-    const name = String(row.name || "").trim();
-    if (!name) return [];
-    const score = Number(row.score);
-    return [{ name, score: Number.isFinite(score) ? Math.round(score) : 0 }];
-  }) : [];
-  const rawPlayers = Array.isArray((playersGot.json as { players?: unknown }).players)
-    ? (playersGot.json as { players: unknown[] }).players
-    : [];
-  const roster = rawPlayers.flatMap((item) => {
+function rosterRows(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const row = item as Record<string, unknown>;
     const steamId = String(row.steamId || "").trim();
@@ -161,6 +147,53 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       faction: String(row.faction || "").trim().slice(0, 40),
     }];
   });
+}
+
+async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
+  let factionRows: Array<{ name: string; score: number }> = [];
+  let roster: Array<{ steamId: string; name: string; faction: string }> = [];
+  let mapHint = "";
+  let scoreCap = 0;
+  let executor: Scene["executor"] = "bot";
+  let canMove = false;
+  let canMoveNote = "";
+  if (config.rconHost && config.rconPassword) {
+    const [statusGot, playersGot, routeList] = await Promise.all([
+      rcon("GET", "/v1/status"),
+      rcon("GET", "/v1/players"),
+      patchRoutes(),
+    ]);
+    if (playersGot.ok && playersGot.json && typeof playersGot.json === "object") {
+      const status = statusGot.json && typeof statusGot.json === "object" ? statusGot.json as Record<string, unknown> : {};
+      factionRows = Array.isArray(status.factionScores) ? status.factionScores.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const row = item as Record<string, unknown>;
+        const name = String(row.name || "").trim();
+        if (!name) return [];
+        const score = Number(row.score);
+        return [{ name, score: Number.isFinite(score) ? Math.round(score) : 0 }];
+      }) : [];
+      roster = rosterRows((playersGot.json as { players?: unknown }).players);
+      mapHint = String(status.map || "");
+      scoreCap = Number(status.scoreCap) || 0;
+      executor = "rcon";
+      canMove = routeList.some((route) => /patch\s+\/v1\/players\//i.test(route));
+      canMoveNote = canMove
+        ? "Сервер принимает смену стороны."
+        : "Сервер не принимает смену стороны. Переводы не уйдут, расчёт ниже всё равно виден.";
+    }
+  }
+  if (executor !== "rcon") {
+    const pushed = pushedLive();
+    if (!pushed) return null;
+    factionRows = pushed.factions;
+    roster = rosterRows(pushed.players);
+    mapHint = pushed.map;
+    scoreCap = pushed.scoreCap;
+    executor = "bot";
+    canMove = true;
+    canMoveNote = "Состав присылает бот. Переводы уйдут через него.";
+  }
   const playing = playingFactions(factionRows, roster.map((player) => ({
     steamId: player.steamId,
     name: player.name,
@@ -185,7 +218,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       LIMIT 1
     `;
   const matchId = liveId || String(clock[0]?.match_id || "");
-  const map = String(status.map || clock[0]?.map_name || "").slice(0, 80);
+  const map = String(mapHint || clock[0]?.map_name || "").slice(0, 80);
   const ids = roster.map((player) => player.steamId);
   const eloRows = ids.length
     ? await sql.unsafe<Array<{ steam_id: string; rating: number; games: number }>>(
@@ -230,6 +263,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     const bracket = tagFromName(player.name);
     const site = String(squadOf.get(player.steamId) || "").replace(/[^A-Za-zА-Яа-яЁё0-9]/g, "").slice(0, 8).toUpperCase();
     const failed = (failedUntil.get(player.steamId) || 0) > Date.now();
+    const handed = (handedUntil.get(player.steamId) || 0) > Date.now();
     return [{
       steamId: player.steamId,
       name: player.name || player.steamId,
@@ -238,7 +272,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       elo: card ? Math.round(Number(card.rating) || ELO_START) : ELO_START,
       games: card ? Math.max(0, Math.round(Number(card.games) || 0)) : 0,
       minutes: minuteOf.get(player.steamId) ?? 0,
-      cooled: cooled.has(player.steamId) || failed,
+      cooled: cooled.has(player.steamId) || failed || handed,
     }];
   });
   const counted = matchId
@@ -247,14 +281,14 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo')
     `
     : [{ n: 0 }];
-  const canMove = routeList.some((route) => /patch\s+\/v1\/players\//i.test(route));
   return {
     settings,
     matchId,
     map,
-    scoreCap: Number(status.scoreCap) || 0,
+    scoreCap,
     canMove,
-    canMoveNote: canMove ? "Сервер принимает смену стороны." : "Сервер не принимает смену стороны. Переводы не уйдут, расчёт ниже всё равно виден.",
+    canMoveNote,
+    executor,
     sides,
     players,
     movesThisMatch: Number(counted[0]?.n) || 0,
@@ -345,39 +379,35 @@ async function applyMove(scene: Scene, move: BalanceMove) {
   return true;
 }
 
+function emptyView(settings: BalanceSettings, canMoveNote: string, note: string): LiveView {
+  return {
+    at: new Date().toISOString(),
+    matchId: "",
+    map: "",
+    canMove: false,
+    canMoveNote,
+    enabled: settings.enabled,
+    note,
+    gaps: { count: 0, elo: 0, tag: 0 },
+    held: { count: 0, tag: 0, elo: 0 },
+    sides: [],
+    planned: [],
+  };
+}
+
 async function run(act: boolean) {
   const settings = await readBalanceSettings();
-  if (!config.rconHost || !config.rconPassword) {
-    view = {
-      at: new Date().toISOString(),
-      matchId: "",
-      map: "",
-      canMove: false,
-      canMoveNote: "RCON не настроен.",
-      enabled: settings.enabled,
-      note: "Нет доступа к игровому серверу.",
-      gaps: { count: 0, elo: 0, tag: 0 },
-      held: { count: 0, tag: 0, elo: 0 },
-      sides: [],
-      planned: [],
-    };
-    return "";
-  }
   const scene = await loadScene(settings);
   if (!scene) {
-    view = {
-      at: new Date().toISOString(),
-      matchId: "",
-      map: "",
-      canMove: false,
-      canMoveNote: "Сервер не ответил.",
-      enabled: settings.enabled,
-      note: "Состав сейчас не прочитался.",
-      gaps: { count: 0, elo: 0, tag: 0 },
-      held: { count: 0, tag: 0, elo: 0 },
-      sides: [],
-      planned: [],
-    };
+    lastPlan = null;
+    const viaBot = !config.rconHost || !config.rconPassword;
+    view = emptyView(
+      settings,
+      viaBot ? "Бот ещё не прислал состав." : "Сервер не ответил.",
+      viaBot
+        ? "Сайт к игровому серверу не подключён. Состав присылает бот, обычно раз в минуту."
+        : "Состав сейчас не прочитался.",
+    );
     return "";
   }
   if (scene.matchId !== watchMatch) {
@@ -402,8 +432,9 @@ async function run(act: boolean) {
     held,
   });
   const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";
+  lastPlan = { at: Date.now(), scene, moves: planned.moves };
   view = paint(scene, `${prefix}${planned.note}`.trim(), planned.moves, held);
-  if (!act || !settings.enabled || !planned.moves.length) return "";
+  if (!act || !settings.enabled || !planned.moves.length || scene.executor === "bot") return "";
   if (!scene.canMove) {
     if (scene.matchId && !blockedLogged.has(scene.matchId)) {
       blockedLogged.add(scene.matchId);
@@ -442,4 +473,35 @@ export async function balanceBoard() {
 
 export async function balanceTick() {
   return refresh(true);
+}
+
+/** Бот забирает переводы, когда у сайта нет своего доступа к серверу. */
+export async function balanceOffer() {
+  if (config.rconHost && config.rconPassword) return [];
+  await refresh(false);
+  const plan = lastPlan;
+  if (!plan || Date.now() - plan.at > 20_000) return [];
+  if (plan.scene.executor !== "bot" || !plan.scene.settings.enabled || !plan.moves.length) return [];
+  offered = plan;
+  lastPlan = { ...plan, moves: [] };
+  const until = Date.now() + 90_000;
+  for (const move of plan.moves) handedUntil.set(move.steamId, until);
+  return plan.moves.map((move) => ({
+    steamId: move.steamId,
+    faction: move.toName,
+    message: whisper(plan.scene.settings, move),
+  }));
+}
+
+export async function balanceDone(rows: Array<{ steamId: string; ok: boolean }>) {
+  const job = offered;
+  offered = null;
+  if (!job) return;
+  const byId = new Map(rows.map((row) => [row.steamId, row.ok]));
+  for (const move of job.moves) {
+    if (!byId.has(move.steamId)) continue;
+    const ok = byId.get(move.steamId) === true;
+    if (!ok) failedUntil.set(move.steamId, Date.now() + 2 * 60_000);
+    await writeLog(job.scene, move, ok);
+  }
 }

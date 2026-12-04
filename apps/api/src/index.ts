@@ -13,7 +13,7 @@ import { feedSamples, reconcileOpenMatches } from "./match-history.js";
 import { bansFromPayload, punishmentsFor, rememberBans, syncBans } from "./punishments.js";
 import { acceptFeed, feedAuthorized, recentKills } from "./kill-feed.js";
 import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivity } from "./server-combat.js";
-import { balanceBoard, balanceTick, saveBalanceSettings } from "./balance.js";
+import { balanceBoard, balanceDone, balanceOffer, balanceTick, saveBalanceSettings } from "./balance.js";
 import { liveServer } from "./server-live.js";
 import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, rewardPing, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
@@ -1650,7 +1650,7 @@ app.post("/api/bot/side", async (request, reply) => {
 
 app.post("/api/bot/live", async (request, reply) => {
   if (!botAuthorized(request)) return notFound(reply);
-  const body = request.body as { factions?: unknown; players?: unknown } | null;
+  const body = request.body as { factions?: unknown; players?: unknown; map?: unknown; scoreCap?: unknown } | null;
   const factions = Array.isArray(body?.factions) ? body.factions.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const row = item as Record<string, unknown>;
@@ -1672,8 +1672,27 @@ app.post("/api/bot/live", async (request, reply) => {
       faction: text(row.faction, 40),
     }];
   }).slice(0, 200) : [];
-  rememberLive(factions, players);
-  return { ok: true, players: players.length };
+  const scoreCap = Number(body?.scoreCap);
+  rememberLive(factions, players, {
+    map: text(body?.map, 80),
+    scoreCap: Number.isFinite(scoreCap) ? scoreCap : undefined,
+  });
+  const moves = await balanceOffer();
+  return { ok: true, players: players.length, moves };
+});
+
+app.post("/api/bot/balance/done", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = request.body as { rows?: unknown } | null;
+  const rows = Array.isArray(body?.rows) ? body.rows.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const steamId = text(row.steamId, 20);
+    if (!/^\d{17}$/.test(steamId)) return [];
+    return [{ steamId, ok: row.ok === true }];
+  }) : [];
+  await balanceDone(rows);
+  return { ok: true };
 });
 
 app.post("/api/bot/bans", async (request, reply) => {

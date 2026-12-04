@@ -17,7 +17,13 @@ const killFeed: Array<{ at: number; name: string; faction: string; gained: numbe
 const matchKills = new Map<string, number>();
 const knownHours = new Map<string, number | null>();
 let lastRoster: RosterPlayer[] = [];
-let pushedRoster: { at: number; factions: Array<{ name: string; score: number }>; players: RosterPlayer[] } | null = null;
+let pushedRoster: {
+  at: number;
+  factions: Array<{ name: string; score: number }>;
+  players: RosterPlayer[];
+  map: string;
+  scoreCap: number;
+} | null = null;
 
 function sideOf(name: string) {
   const key = name.toLowerCase();
@@ -112,8 +118,25 @@ export function playingFactions(factions: Array<{ name: string; score: number }>
   return chosen.map((side) => side.row);
 }
 
-export function rememberLive(factions: Array<{ name: string; score: number }>, players: RosterPlayer[]) {
-  pushedRoster = { at: Date.now(), factions, players };
+export function pushedLive() {
+  if (!pushedRoster || Date.now() - pushedRoster.at >= PUSH_TTL) return null;
+  return pushedRoster;
+}
+
+export function rememberLive(
+  factions: Array<{ name: string; score: number }>,
+  players: RosterPlayer[],
+  extra?: { map?: string; scoreCap?: number },
+) {
+  const map = String(extra?.map || "").trim().slice(0, 80);
+  const cap = Number(extra?.scoreCap);
+  pushedRoster = {
+    at: Date.now(),
+    factions,
+    players,
+    map: map || pushedRoster?.map || "",
+    scoreCap: Number.isFinite(cap) && cap > 0 ? cap : (pushedRoster?.scoreCap ?? 0),
+  };
   rememberRoster(players);
   noteScores(factions);
   void trackRoster(players).catch(() => undefined);
