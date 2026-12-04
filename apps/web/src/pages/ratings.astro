@@ -151,18 +151,18 @@ import Base from "../layouts/Base.astro";
     const raw = Number(player.elo_delta);
     return Number.isFinite(raw) ? Math.round(raw) : 0;
   }
-  /** Полоска и стрелка по последнему изменению ELO после матча. */
+  /** Сдвиг ELO с последнего матча: компактный чип + короткая метка силы. */
   function eloChangeHtml(player: Player, maxAbs: number, compact = false) {
     const delta = eloDeltaOf(player);
-    if (!delta) return compact ? "" : `<span class="elo-chg is-flat" title="Без изменений с прошлого матча">—</span>`;
+    if (!delta) return "";
     const up = delta > 0;
     const abs = Math.abs(delta);
-    const pct = Math.max(12, Math.round((abs / Math.max(maxAbs, 1)) * 100));
+    const pct = Math.max(18, Math.min(100, Math.round((abs / Math.max(maxAbs, 1)) * 100)));
     const sign = up ? `+${abs}` : `−${abs}`;
-    const arrow = up ? "↑" : "↓";
-    return `<span class="elo-chg ${up ? "is-up" : "is-down"}" title="С последнего матча ${sign}">
-      <i class="elo-bar" style="--p:${pct}%" aria-hidden="true"></i>
-      <em>${arrow}${abs}</em>
+    return `<span class="elo-delta ${up ? "is-up" : "is-down"}${compact ? " is-pod" : ""}" style="--p:${pct}%" title="С последнего матча ${sign}">
+      <span class="elo-delta-arrow" aria-hidden="true"></span>
+      <span class="elo-delta-val">${sign}</span>
+      <span class="elo-delta-meter" aria-hidden="true"><i></i></span>
     </span>`;
   }
   function rowHtml(player: Player, place: number, ranked: boolean, hot: number, maxAbs: number) {
@@ -175,7 +175,7 @@ import Base from "../layouts/Base.astro";
       <tr class="${tier}" id="p-${player.steam_id}">
         <td class="place">${place}</td>
         <td class="who-cell"><a class="who ${tier}" href="/p?id=${player.steam_id}">${face(player, 36)}<span class="name">${esc(name)}</span></a><a class="go" href="/p?id=${player.steam_id}" tabindex="-1" aria-hidden="true">Профиль</a></td>
-        <td class="elo-cell ${hot === 3 ? "hot" : ""}"><span class="elo-num">${eloText(player)}</span>${eloChangeHtml(player, maxAbs)}</td>
+        <td class="elo-cell ${hot === 3 ? "hot" : ""}"><div class="elo-stack"><span class="elo-num">${eloText(player)}</span>${eloChangeHtml(player, maxAbs)}</div></td>
         <td>${num(player.elo_level)}</td>
         ${stats.map((key) => {
           const col = columns[key];
@@ -228,7 +228,7 @@ import Base from "../layouts/Base.astro";
     const start = offset;
     const maxAbs = Math.max(1, ...players.map((player) => Math.abs(eloDeltaOf(player))));
     if (fresh) {
-      const placeNote = "ELO — по победам и поражениям на сервере. Матч короче 20 минут не идёт в зачёт. Стрелка и полоска — изменение с последнего зачтённого матча.";
+      const placeNote = "ELO по победам на сервере. Матч короче 20 минут не в зачёте. Чип у ELO — сдвиг с последнего матча.";
       note.textContent = [`Сезон ${data.season}. В списке ${total}.`, rewardNote, syncNote, placeNote].filter(Boolean).join(" ");
       document.querySelectorAll<HTMLTableCellElement>(".ladder th").forEach((cell, index) => {
         cell.classList.toggle("hot", index + 1 === hot);
@@ -240,17 +240,16 @@ import Base from "../layouts/Base.astro";
         const crown = place === 1 ? `<span class="pod-crown" aria-hidden="true">♛</span>` : "";
         const chg = sort.value === "elo" ? eloChangeHtml(player, maxAbs, true) : "";
         const eloLine = player.elo_rating != null
-          ? `${eloText(player)} · ур. ${num(player.elo_level)}`
-          : statText(player, sort.value);
-        const eloSmall = sort.value === "elo" ? "ELO" : (labels[sort.value] ?? "");
+          ? `${eloText(player)}<span class="pod-lvl">ур. ${num(player.elo_level)}</span>`
+          : esc(statText(player, sort.value));
+        const eloSmall = sort.value === "elo" ? `ELO${chg}` : (labels[sort.value] ?? "");
         return `<a class="pod pod-${place} ${tierOf(place)}" href="/p?id=${player.steam_id}" style="--i:${place === 1 ? 0 : place}">
           ${crown}
           <em>${place}</em>
           ${face(player, place === 1 ? 88 : 72)}
           <strong>${esc(name)}</strong>
-          <b>${sort.value === "elo" ? eloLine : statText(player, sort.value)}</b>
-          ${chg}
-          <small>${eloSmall}</small>
+          <b class="pod-score">${sort.value === "elo" ? eloLine : esc(statText(player, sort.value))}</b>
+          <small class="pod-meta">${eloSmall}</small>
         </a>`;
       }).join("") : "";
       rows.innerHTML = players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot, maxAbs)).join("")
