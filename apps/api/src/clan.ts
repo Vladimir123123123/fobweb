@@ -580,7 +580,43 @@ export async function promoteClanGrants(steamId: string, discordId: string) {
   return Number(updated[0]?.affected) || 0;
 }
 
+/** Носитель слота на сайте без строки в game_reserves — карточка VIP есть, на сервере резерва нет. */
+export async function ensureSlotReserves() {
+  const missing = await sql<Array<{
+    slot_id: number;
+    holder_steam: string;
+    until_at: Date | string;
+    persona: string | null;
+  }>>`
+    SELECT sl.id AS slot_id, sl.holder_steam, sl.until_at,
+           COALESCE(NULLIF(u.persona, ''), sl.holder_steam) AS persona
+    FROM squad_slots sl
+    LEFT JOIN users u ON u.steam_id = sl.holder_steam
+    WHERE sl.holder_steam IS NOT NULL
+      AND sl.until_at > NOW(3)
+      AND NOT EXISTS (
+        SELECT 1 FROM game_reserves gr
+        WHERE gr.steam_id = sl.holder_steam
+          AND gr.status IN ('add', 'live')
+          AND gr.until_at > NOW(3)
+      )
+  `;
+  for (const row of missing) {
+    const steam = String(row.holder_steam || "");
+    if (!/^\d{17}$/.test(steam)) continue;
+    const until = asDate(row.until_at);
+    if (!until) continue;
+    const persona = String(row.persona || steam).replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 80) || steam;
+    await sql`
+      INSERT INTO game_reserves (steam_id, persona, until_at, status, source, slot_id)
+      VALUES (${steam}, ${persona}, ${until}, ${"add"}, ${"clan"}, ${Number(row.slot_id)})
+    `;
+  }
+  return missing.length;
+}
+
 export async function openReserves() {
+  await ensureSlotReserves();
   const rows = await sql<Array<{ id: number; steam_id: string; persona: string; until_at: Date | string; status: string }>>`
     SELECT id, steam_id, persona, until_at, status
     FROM game_reserves
