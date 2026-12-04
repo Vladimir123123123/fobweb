@@ -689,6 +689,7 @@ export function getStaticPaths() {
       ["minPlayers", "Минимум людей", "Ниже этого баланс молчит."],
       ["countGap", "Допуск людей ±", "Нормальный перепад между играбельными сторонами. Больше — выравниваем."],
       ["sideCap", "Потолок стороны", "На одну играбельную сторону не больше стольких людей (обычно 50)."],
+      ["scoreGap", "Допуск очков ±", "Отрыв счёта матча. Больше — меняем опытных с лидера на отстающих."],
       ["sustainSec", "Держать, секунд", "Небольшой разрыв должен продержаться. Крупный (≥ severe) ждёт не будет."],
       ["eloGap", "Разрыв среднего ELO", "Стороны сводятся, когда средний рейтинг разошёлся сильнее."],
       ["newGraceMin", "Новичок матча, минут", "Для ELO/тега. Выравнивание по людям новичка не щадит."],
@@ -703,7 +704,7 @@ export function getStaticPaths() {
       ["skipLead", "Пауза при отрыве счёта", "0 — не смотреть на счёт. Иначе при таком отрыве никого не трогаем."],
       ["nearCap", "Очков до конца матча", "0 — не смотреть. Иначе у потолка счёта баланс замолкает."],
     ];
-    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", side: "сторона", blocked: "стоп" };
+    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", score: "очки", side: "сторона", blocked: "стоп" };
     const balanceWhen = (value: string) => {
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return "";
@@ -747,7 +748,7 @@ export function getStaticPaths() {
           <h2>Сейчас на сервере</h2>
           <p class="note">${esc(live?.canMoveNote || "Состав ещё не прочитан.")}${live?.matchId ? ` Матч ${esc(live.matchId)}.` : " Матч ещё не размечен."}${live?.map ? ` Карта ${esc(live.map)}.` : ""}</p>
           <p class="note">${esc(live?.note || "")}</p>
-          ${gaps ? `<p class="note">Разрыв: люди ${gaps.count}, теги ${gaps.tag}, ELO ${gaps.elo}. Держится: люди ${held?.count ?? 0} с, теги ${held?.tag ?? 0} с, ELO ${held?.elo ?? 0} с.</p>` : ""}
+          ${gaps ? `<p class="note">Разрыв: люди ${gaps.count}, теги ${gaps.tag}, ELO ${gaps.elo}, очки ${gaps.score ?? 0}. Держится: люди ${held?.count ?? 0} с, теги ${held?.tag ?? 0} с, ELO ${held?.elo ?? 0} с, очки ${held?.score ?? 0} с.</p>` : ""}
           <div class="balance-sides">${sides || "<p class=\"note\">Игроков на сторонах нет.</p>"}</div>
           ${planned ? `<h2>Ближайший перевод</h2><div class="desk-list">${planned}</div>` : ""}
         `;

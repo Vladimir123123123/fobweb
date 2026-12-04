@@ -248,4 +248,45 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(Math.abs(toLs - toVk) <= 1, true);
 }
 
+{
+  // Люди равны, счёт 57 vs 15 → меняем опытных, людей не ломаем.
+  const strong = [1600, 1500, 1400, 1300, 1200, 1100].map((elo, index) =>
+    person(index + 1, { side: "lonestar", elo, games: 20 }),
+  );
+  const weak = [900, 920, 940, 960, 980, 1000].map((elo, index) =>
+    person(index + 20, { side: "valkyra", elo, games: 20 }),
+  );
+  const result = plan([...strong, ...weak], { scoreGap: 20, maxMovesPerPass: 6 }, {
+    sides: [
+      { key: "lonestar", name: "Lonestar", score: 57 },
+      { key: "valkyra", name: "Valkyra", score: 15 },
+    ],
+  });
+  assert.ok(result.moves.length >= 2);
+  assert.equal(result.moves.every((move) => move.reason === "score"), true);
+  assert.equal(result.moves[0].steamId, strong[0].steamId);
+  assert.equal(result.moves[0].to, "valkyra");
+  assert.equal(result.moves[1].steamId, weak[0].steamId);
+  assert.equal(result.moves[1].to, "lonestar");
+  const after = { lonestar: 6, valkyra: 6 };
+  for (const move of result.moves) {
+    after[move.from as "lonestar" | "valkyra"] -= 1;
+    after[move.to as "lonestar" | "valkyra"] += 1;
+  }
+  assert.equal(after.lonestar, after.valkyra);
+}
+
+{
+  // Отрыв в пределах scoreGap — опытом не трогаем.
+  const left = fill(6, "lonestar", 1, { elo: 1400 });
+  const right = fill(6, "valkyra", 20, { elo: 900 });
+  const result = plan([...left, ...right], { scoreGap: 20 }, {
+    sides: [
+      { key: "lonestar", name: "Lonestar", score: 30 },
+      { key: "valkyra", name: "Valkyra", score: 15 },
+    ],
+  });
+  assert.equal(result.moves.filter((move) => move.reason === "score").length, 0);
+}
+
 console.log("balance-plan: ok");

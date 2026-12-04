@@ -33,8 +33,8 @@ type LiveView = {
   canMoveNote: string;
   enabled: boolean;
   note: string;
-  gaps: { count: number; elo: number; tag: number };
-  held: { count: number; tag: number; elo: number };
+  gaps: { count: number; elo: number; tag: number; score: number };
+  held: { count: number; tag: number; elo: number; score: number };
   sides: LiveSide[];
   planned: Array<{ name: string; tag: string; from: string; to: string; reason: string; detail: string }>;
 };
@@ -52,7 +52,7 @@ type Scene = {
   movesThisMatch: number;
 };
 
-const since = { count: 0, tag: 0, elo: 0 };
+const since = { count: 0, tag: 0, elo: 0, score: 0 };
 const failedUntil = new Map<string, number>();
 const blockedLogged = new Set<string>();
 let watchMatch = "";
@@ -64,7 +64,7 @@ let busy = false;
 let routes: string[] | null = null;
 let routesAt = 0;
 
-function heldSeconds(active: boolean, key: "count" | "tag" | "elo") {
+function heldSeconds(active: boolean, key: "count" | "tag" | "elo" | "score") {
   if (!active) {
     since[key] = 0;
     return 0;
@@ -251,7 +251,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const coolRows = ids.length && settings.cooldownMin > 0
     ? await sql.unsafe<Array<{ steam_id: string }>>(
       `SELECT steam_id FROM balance_log
-       WHERE ok = 1 AND reason IN ('count', 'tag', 'elo', 'side')
+       WHERE ok = 1 AND reason IN ('count', 'tag', 'elo', 'side', 'score')
          AND created_at > NOW() - INTERVAL ${settings.cooldownMin} MINUTE
          AND steam_id IN (${marks(ids)})`,
       ids,
@@ -292,7 +292,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const counted = matchId
     ? await sql<{ n: number }[]>`
       SELECT CAST(COUNT(*) AS SIGNED) AS n FROM balance_log
-      WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo', 'side')
+      WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo', 'side', 'score')
     `
     : [{ n: 0 }];
   return {
@@ -402,8 +402,8 @@ function emptyView(settings: BalanceSettings, canMoveNote: string, note: string)
     canMoveNote,
     enabled: settings.enabled,
     note,
-    gaps: { count: 0, elo: 0, tag: 0 },
-    held: { count: 0, tag: 0, elo: 0 },
+    gaps: { count: 0, elo: 0, tag: 0, score: 0 },
+    held: { count: 0, tag: 0, elo: 0, score: 0 },
     sides: [],
     planned: [],
   };
@@ -429,6 +429,7 @@ async function run(act: boolean) {
     since.count = 0;
     since.tag = 0;
     since.elo = 0;
+    since.score = 0;
     blockedLogged.clear();
   }
   const gaps = balanceGaps(scene.sides, scene.players, settings);
@@ -436,6 +437,7 @@ async function run(act: boolean) {
     count: Math.round(heldSeconds(gaps.count > settings.countGap, "count")),
     tag: Math.round(heldSeconds(gaps.tag > settings.tagSlack, "tag")),
     elo: Math.round(heldSeconds(gaps.elo >= settings.eloGap, "elo")),
+    score: Math.round(heldSeconds(gaps.score > settings.scoreGap, "score")),
   };
   const planned = planBalance({
     settings,

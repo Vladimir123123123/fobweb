@@ -4,7 +4,9 @@
  * но только пока на исходной стороне тегов всё ещё больше. Когда мелких не хватает,
  * крупный делится, пока массы не сойдутся. Если чужая сторона уже набрала ту же массу, никого не трогаем.
  * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
- * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO или дележ тега.
+ * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
+ * взамен более слабого с отстающей — людей ±countGap не ломаем.
+ * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
  */
 
 export type PlayableSide = "lonestar" | "valkyra" | "manticore";
@@ -18,6 +20,8 @@ export type BalanceSettings = {
   countGap: number;
   /** Потолок людей на одной играбельной стороне. */
   sideCap: number;
+  /** Допустимый отрыв очков матча (±). Больше — меняем опытных. */
+  scoreGap: number;
   sustainSec: number;
   eloGap: number;
   newGraceMin: number;
@@ -40,6 +44,7 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   minPlayers: 20,
   countGap: 1,
   sideCap: 50,
+  scoreGap: 20,
   sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
@@ -77,7 +82,7 @@ export type BalancePlayer = {
   pending?: boolean;
 };
 
-export type BalanceReason = "count" | "tag" | "elo" | "side";
+export type BalanceReason = "count" | "tag" | "elo" | "side" | "score";
 
 export type BalanceMove = {
   steamId: string;
@@ -92,7 +97,7 @@ export type BalanceMove = {
   elo: number;
 };
 
-export type BalanceGaps = { count: number; elo: number; tag: number };
+export type BalanceGaps = { count: number; elo: number; tag: number; score: number };
 
 export type BalancePlan = {
   moves: BalanceMove[];
@@ -105,6 +110,7 @@ const REASON_TEXT: Record<BalanceReason, string> = {
   tag: "тег собран на одной стороне",
   elo: "средний рейтинг сторон разошёлся",
   side: "сторона неиграбельна в этом матче",
+  score: "по очкам матча сторона ушла в отрыв",
 };
 
 export function reasonText(reason: BalanceReason) {
@@ -144,6 +150,7 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     minPlayers: clampInt(body.minPlayers, 0, 120, base.minPlayers),
     countGap: clampInt(body.countGap, 0, 40, base.countGap),
     sideCap: clampInt(body.sideCap, 8, 64, base.sideCap),
+    scoreGap: clampInt(body.scoreGap, 5, 500, base.scoreGap),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
     eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
     newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
@@ -172,12 +179,18 @@ function spread(values: number[]) {
 }
 
 export function balanceGaps(sides: BalanceSide[], players: BalancePlayer[], settings: BalanceSettings): BalanceGaps {
-  if (sides.length < 2) return { count: 0, elo: 0, tag: 0 };
+  if (sides.length < 2) return { count: 0, elo: 0, tag: 0, score: 0 };
   const on = (key: string) => players.filter((player) => player.side === key);
   const counts = sides.map((side) => on(side.key).length);
   const elos = sides.flatMap((side, index) => counts[index] > 0 ? [average(on(side.key))] : []);
   const masses = sides.map((side) => on(side.key).filter((player) => player.tag).length);
-  return { count: spread(counts), elo: Math.round(spread(elos)), tag: spread(masses) };
+  const scores = sides.map((side) => side.score);
+  return {
+    count: spread(counts),
+    elo: Math.round(spread(elos)),
+    tag: spread(masses),
+    score: spread(scores),
+  };
 }
 
 export function planBalance(input: {
@@ -233,8 +246,13 @@ export function planBalance(input: {
     if (reason === "side") return true;
     // Выравнивание по людям важнее кулдауна/новичков, иначе перепад 24/20 зависает.
     if (reason === "count" && gaps.count > settings.countGap) return true;
+    // Отрыв по очкам — тоже срочно: меняем опытных, даже если недавно трогали.
+    if (reason === "score" && lead > settings.scoreGap) {
+      if (player.games <= 0) return false;
+      return true;
+    }
     if (player.cooled) return false;
-    if (reason === "elo" && player.games <= 0) return false;
+    if ((reason === "elo" || reason === "score") && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
     if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
     if (reason === "tag") return true;
@@ -401,8 +419,45 @@ export function planBalance(input: {
     waited = `По людям разрыв ${gaps.count}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.count))} с.`;
   }
 
+  const needScore = lead > settings.scoreGap;
   if (!needCount || !countReady) {
-    budget = Math.min(budget, Math.max(0, room - Math.max(0, moves.length - usedExile)));
+    if (needScore) {
+      budget = Math.max(0, settings.maxMovesPerPass - moves.length);
+    } else {
+      budget = Math.min(budget, Math.max(0, room - Math.max(0, moves.length - usedExile)));
+    }
+  }
+
+  if (needScore && budget >= 2) {
+    const ranked = [...sides].sort((left, right) => right.score - left.score || left.key.localeCompare(right.key));
+    const winning = ranked[0];
+    const losing = ranked[ranked.length - 1];
+    if (winning && losing && winning.key !== losing.key && on(losing.key).length < settings.sideCap) {
+      // Сколько обменов: грубо 1 обмен на каждые ~scoreGap очков отрыва, но не больше бюджета.
+      const swapsWanted = Math.min(
+        Math.floor(budget / 2),
+        Math.max(1, Math.ceil((lead - settings.scoreGap) / settings.scoreGap)),
+      );
+      let swaps = 0;
+      while (swaps < swapsWanted && budget >= 2) {
+        if (countGapNow() > settings.countGap + 1) break;
+        const strong = on(winning.key)
+          .filter((player) => movable(player, "score") && !atomic(player))
+          .sort((left, right) => right.elo - left.elo || left.steamId.localeCompare(right.steamId))[0];
+        const weak = on(losing.key)
+          .filter((player) => movable(player, "score") && !atomic(player))
+          .sort((left, right) => left.elo - right.elo || left.steamId.localeCompare(right.steamId))[0];
+        if (!strong || !weak || strong.elo <= weak.elo) break;
+        const detail = `счёт ${winning.score} против ${losing.score}, опыт ${strong.elo} ↔ ${weak.elo}`;
+        if (!moveGroup([strong], losing.key, "score", detail, [weak])) break;
+        swaps += 1;
+      }
+      if (!swaps && !waited) {
+        waited = `По очкам отрыв ${lead}, но обмен опытом сейчас не сходится.`;
+      }
+    }
+  } else if (needScore && !waited && !moves.length) {
+    waited = `По очкам отрыв ${lead}, ждём слот на обмен опытом.`;
   }
 
   const tagReady = gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
@@ -474,7 +529,12 @@ export function planBalance(input: {
 
   if (moves.length) return { moves, note: `К переводу ${moves.length}.`, gaps };
   if (waited) return empty(waited);
-  if (gaps.count > settings.countGap || gaps.tag > settings.tagSlack || gaps.elo >= settings.eloGap) {
+  if (
+    gaps.count > settings.countGap
+    || gaps.tag > settings.tagSlack
+    || gaps.elo >= settings.eloGap
+    || gaps.score > settings.scoreGap
+  ) {
     return empty("Разрыв есть, но переводить некого без реальной причины: новички матча, недавний перевод или мелкий тег нельзя делить.");
   }
   return empty("Стороны в допусках.");
