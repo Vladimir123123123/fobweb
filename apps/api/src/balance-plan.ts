@@ -49,11 +49,11 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   countGap: 1,
   sideCap: 50,
   scoreGap: 20,
-  startGraceMin: 4,
+  startGraceMin: 5,
   sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
-  cooldownMin: 15,
+  cooldownMin: 20,
   maxMovesPerPass: 4,
   maxMovesPerMatch: 80,
   tagSplitAt: 8,
@@ -257,14 +257,19 @@ export function planBalance(input: {
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
     if (taken.has(player.steamId) || player.pending) return false;
-    // С неиграбельной стороны «пауза игрока» не действует: иначе после ручного возврата в зелёных застревают.
-    if (reason === "side") return true;
-    // Выравнивание по людям важнее кулдауна/новичков, иначе перепад 24/20 зависает.
-    if (reason === "count" && gaps.count > settings.countGap) return true;
-    // По счёту кулдаун обязателен: иначе после закупа снова кидает и человек теряет деньги.
-    if (player.cooled) return false;
+    // 3-я сторона: свежих уводим всегда; кого недавно уже кидали и он уже в матче — не жжём закуп.
+    if (reason === "side") {
+      if (!player.cooled) return true;
+      return player.minutes < 3;
+    }
+    // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
+    if (player.cooled) {
+      return reason === "count" && gaps.count >= settings.severeCount;
+    }
     if ((reason === "elo" || reason === "score") && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
+    // Новичков матча для выравнивания людей всё же берём — у них обычно ещё нет закупа.
+    if (reason === "count" && gaps.count > settings.countGap) return true;
     if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
     if (reason === "score" && lead > settings.scoreGap) return true;
     if (reason === "tag") return true;
@@ -415,7 +420,8 @@ export function planBalance(input: {
       const byCountPref = (left: BalancePlayer, right: BalancePlayer) => {
         const cool = Number(left.cooled) - Number(right.cooled);
         if (cool) return cool;
-        const age = right.minutes - left.minutes;
+        // Свежих раньше: у них меньше шанс уже закупиться.
+        const age = left.minutes - right.minutes;
         if (age) return age;
         return sendOrder(heavy.key, light.key)(left, right);
       };

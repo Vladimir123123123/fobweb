@@ -58,12 +58,14 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
+  // Для людей берём свежих — меньше шанс сжечь закуп.
   const fresh = fill(18, "lonestar", 1, { minutes: 1 });
   const veterans = fill(2, "lonestar", 30, { minutes: 40 });
   const other = fill(14, "valkyra", 40);
   const result = plan([...fresh, ...veterans, ...other], { countGap: 1, maxMovesPerPass: 2 });
-  assert.deepEqual(result.moves.map((move) => move.steamId), veterans.map((player) => player.steamId));
+  assert.equal(result.moves.length, 2);
   assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
+  assert.equal(result.moves.every((move) => fresh.some((player) => player.steamId === move.steamId)), true);
 }
 
 {
@@ -77,12 +79,29 @@ assert.equal(tagFromName("Волк"), "");
 
 {
   const cooled = person(1, { side: "lonestar", cooled: true, minutes: 40 });
-  const ready = person(2, { side: "lonestar", minutes: 40 });
-  const other = fill(18, "valkyra", 10);
-  const rest = fill(20, "lonestar", 40);
+  const ready = person(2, { side: "lonestar", minutes: 5 });
+  const other = fill(18, "valkyra", 10, { minutes: 40 });
+  const rest = fill(20, "lonestar", 40, { minutes: 40 });
   const result = plan([cooled, ready, ...rest, ...other], { maxMovesPerPass: 1, countGap: 1 });
   assert.equal(result.moves.length, 1);
   assert.equal(result.moves[0].steamId, ready.steamId);
+}
+
+{
+  // Недавно переведённых при мелком перепаде людей не трогаем — закуп.
+  const cooled = fill(22, "lonestar", 1, { cooled: true, minutes: 30 });
+  const other = fill(20, "valkyra", 40, { minutes: 30 });
+  const result = plan([...cooled, ...other], { countGap: 1, severeCount: 3, maxMovesPerPass: 4 });
+  assert.equal(result.moves.length, 0);
+}
+
+{
+  // Крупный перепад — кулдаун обходим, иначе 30 vs 20 зависает.
+  const cooled = fill(30, "lonestar", 1, { cooled: true, minutes: 30 });
+  const other = fill(20, "valkyra", 40, { minutes: 30 });
+  const result = plan([...cooled, ...other], { countGap: 1, severeCount: 3, maxMovesPerPass: 4 });
+  assert.ok(result.moves.length >= 1);
+  assert.equal(result.moves.every((move) => move.reason === "count"), true);
 }
 
 {
@@ -205,8 +224,17 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
+  // Уже переводили и сидит в матче одетый — с 3-й стороны не дёргаем.
   const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
-  const exile = [person(40, { side: "manticore", cooled: true })];
+  const exile = [person(40, { side: "manticore", cooled: true, minutes: 20 })];
+  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
+  assert.equal(result.moves.length, 0);
+}
+
+{
+  // Только что сел на 3-ю после перевода — уводим, закупа ещё нет.
+  const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
+  const exile = [person(40, { side: "manticore", cooled: true, minutes: 1 })];
   const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
   assert.equal(result.moves.length, 1);
   assert.equal(result.moves[0].reason, "side");
