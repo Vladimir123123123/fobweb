@@ -7,10 +7,9 @@
  * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
  * взамен более слабого с отстающей — людей ±countGap не ломаем.
  * Обмен по счёту уважает кулдаун (закуп) и не чаще 1 пары за проход, пока отрыв > scoreGap.
- * С базы (мало минут в матче) — раньше.
- * Людей: сначала без тега / чужие одиночки / мелкие теги целиком; пачку (друзья с одним тегом) рвём
- * только если на переполненной стороне больше некого перевести.
- * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
+ * Людей: в первую очередь зашедшие < freshMin (5) мин; среди них без ELO — просто двигаем,
+ * с ELO — кого перенос лучше выравнивает средний рейтинг сторон. Старше fieldLockMin (14) мин
+ * для count/tag/score/elo не трогаем. VIP/пачку — только при крупном перепаде, если некого.
  * waitDeath: живых с закупом не трогаем — перевод только после смерти (окно deadOk).
  */
 
@@ -31,6 +30,10 @@ export type BalanceSettings = {
   startGraceMin: number;
   /** До стольких минут в матче считаем «на базе» — таких двигаем раньше одетых. */
   gearSafeMin: number;
+  /** Зашли недавно — основной пул для выравнивания людей (±). */
+  freshMin: number;
+  /** Столько минут в матче и больше — mid-match не переводим (кроме увода с 3-й стороны). */
+  fieldLockMin: number;
   /** Не переводить живых: только после смерти (пока deadOk). */
   waitDeath: boolean;
   /** Сколько секунд после смерти можно перевести (пока на экране смерти / до респа). */
@@ -59,7 +62,9 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   sideCap: 50,
   scoreGap: 20,
   startGraceMin: 5,
-  gearSafeMin: 6,
+  gearSafeMin: 5,
+  freshMin: 5,
+  fieldLockMin: 14,
   waitDeath: true,
   deathWindowSec: 100,
   sustainSec: 20,
@@ -175,6 +180,8 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     scoreGap: clampInt(body.scoreGap, 5, 500, base.scoreGap),
     startGraceMin: clampInt(body.startGraceMin, 0, 30, base.startGraceMin),
     gearSafeMin: clampInt(body.gearSafeMin, 0, 30, base.gearSafeMin),
+    freshMin: clampInt(body.freshMin, 0, 30, base.freshMin),
+    fieldLockMin: clampInt(body.fieldLockMin, 1, 120, base.fieldLockMin),
     waitDeath: body.waitDeath !== false,
     deathWindowSec: clampInt(body.deathWindowSec, 20, 300, base.deathWindowSec),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
@@ -298,6 +305,8 @@ export function planBalance(input: {
       if (!player.cooled) return true;
       return player.minutes < 3;
     }
+    // Уже давно в матче — не трогаем (закуп/игра). 3-ю сторону выше уже пропустили.
+    if (player.minutes >= settings.fieldLockMin) return false;
     // Выравнивание людей (±countGap) важнее закупа: иначе 61 vs 35 залипает.
     // Сироту тега тоже тянем сразу к большинству (KRIG 1 vs 5).
     // waitDeath остаётся для score/elo и обычного дележа тегов.
@@ -329,26 +338,48 @@ export function planBalance(input: {
     return false;
   }
 
+  /** Насколько разъедется средний ELO сторон после перевода. */
+  function eloGapAfter(from: string, to: string, mover: BalancePlayer) {
+    const avgOf = (list: BalancePlayer[]) => (
+      list.length ? list.reduce((sum, row) => sum + row.elo, 0) / list.length : 0
+    );
+    const left = on(from).filter((row) => row.steamId !== mover.steamId);
+    const right = [...on(to), mover];
+    return Math.abs(avgOf(left) - avgOf(right));
+  }
+
   /**
-   * Кого увести с переполненной стороны: сначала без тега / не VIP,
-   * потом чужие одиночки; VIP и пачку клана — только в самом конце.
+   * Кого увести: сначала < freshMin, без ELO — просто; с ELO — кто лучше выравнивает средние.
+   * VIP/пачка — в конце. Старше fieldLockMin сюда не попадают (movable).
    */
-  function preferCountMove(pool: BalancePlayer[]) {
+  function preferCountMove(pool: BalancePlayer[], from?: string, to?: string) {
     if (!pool.length) return null;
-    const rank = (player: BalancePlayer) => {
+    const fresh = pool.filter((player) => player.minutes < settings.freshMin);
+    const use = fresh.length ? fresh : pool;
+    const bandOf = (player: BalancePlayer) => {
       const mates = matesOnSide(player);
       const size = tagSize(player.tag);
-      let band = 0;
-      if (player.vip) band = 20_000;
-      else if (!player.tag) band = 0;
-      else if (mates < 1) band = 1_000;
-      else band = 9_000 + mates * 100 + size;
-      return band + player.minutes;
+      if (player.vip) return 20_000;
+      if (!player.tag) return 0;
+      if (mates < 1) return 1_000;
+      return 9_000 + mates * 100 + size;
     };
-    return [...pool].sort((left, right) => {
-      const byRank = rank(left) - rank(right);
-      return byRank || left.steamId.localeCompare(right.steamId);
-    })[0];
+    const rankList = (list: BalancePlayer[]) => {
+      if (!list.length) return null;
+      return [...list].sort((left, right) => {
+        const byBand = bandOf(left) - bandOf(right);
+        if (byBand) return byBand;
+        if (from && to && left.games > 0 && right.games > 0) {
+          const byElo = eloGapAfter(from, to, left) - eloGapAfter(from, to, right);
+          if (byElo) return byElo;
+        }
+        return left.minutes - right.minutes || left.steamId.localeCompare(right.steamId);
+      })[0];
+    };
+    // Без рейтинга — просто перекинуть; с ELO — подровнять средние сторон.
+    const noElo = use.filter((player) => player.games <= 0);
+    const withElo = use.filter((player) => player.games > 0);
+    return rankList(noElo) || rankList(withElo) || rankList(use);
   }
 
   /** Свежие с базы раньше (для score/elo возвратов). */
@@ -515,7 +546,8 @@ export function planBalance(input: {
       const lastResort = gaps.count >= settings.severeCount
         ? on(heavy.key).filter((player) => movable(player, "count"))
         : [];
-      const person = preferCountMove(ready) || preferCountMove(lastResort);
+      const person = preferCountMove(ready, heavy.key, light.key)
+        || preferCountMove(lastResort, heavy.key, light.key);
       if (!person || !moveGroup([person], light.key, "count", detail)) break;
     }
   } else if (needCount) {

@@ -8,7 +8,16 @@ const sides: BalanceSide[] = [
 
 function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
   // В юнитах по умолчанию без waitDeath — иначе все старые сценарии «живых» молчат.
-  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, startGraceMin: 0, waitDeath: false, ...patch };
+  // fieldLockMin высокий — старые кейсы с minutes:20+ не ломаем; отдельные тесты ставят 14.
+  return {
+    ...BALANCE_DEFAULTS,
+    minPlayers: 4,
+    sustainSec: 0,
+    startGraceMin: 0,
+    waitDeath: false,
+    fieldLockMin: 99,
+    ...patch,
+  };
 }
 
 function person(index: number, patch: Partial<BalancePlayer> = {}): BalancePlayer {
@@ -614,6 +623,60 @@ assert.equal(tagFromName("Волк"), "");
   const friendMove = result.moves.find((move) => move.tag === "BCE" && /друз/i.test(move.detail));
   assert.ok(friendMove, "should reunite BCE via swap");
   assert.ok(result.moves.some((move) => /встречн/i.test(move.detail)), "needs returnee");
+}
+
+{
+  // Count: берём свежих (<5), старше 14 не трогаем.
+  const fresh = person(1, { side: "lonestar", minutes: 2, elo: 1000, games: 5 });
+  const veteran = person(2, { side: "lonestar", minutes: 20, elo: 1400, games: 20 });
+  const rest = fill(20, "lonestar", 10, { minutes: 25, elo: 1000 });
+  const other = fill(18, "valkyra", 40, { minutes: 20, elo: 1000 });
+  const result = plan([fresh, veteran, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    freshMin: 5,
+    fieldLockMin: 14,
+    gearSafeMin: 5,
+    maxMovesPerPass: 2,
+  });
+  assert.ok(result.moves.length >= 1);
+  assert.equal(result.moves[0].steamId, fresh.steamId);
+  assert.equal(result.moves.every((move) => move.steamId !== veteran.steamId), true);
+}
+
+{
+  // Среди свежих с ELO — кого перенос лучше ровняет средние сторон.
+  const strong = person(1, { side: "lonestar", minutes: 2, elo: 1400, games: 20 });
+  const weak = person(2, { side: "lonestar", minutes: 2, elo: 900, games: 20 });
+  const rest = fill(20, "lonestar", 10, { minutes: 20, elo: 1100, games: 10 });
+  const other = fill(18, "valkyra", 40, { minutes: 20, elo: 1000, games: 10 });
+  const result = plan([strong, weak, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    freshMin: 5,
+    fieldLockMin: 14,
+    gearSafeMin: 5,
+    maxMovesPerPass: 1,
+  });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].steamId, strong.steamId);
+}
+
+{
+  // Без ELO (games=0) — просто перекидываем свежего, не ждём «идеальный» рейтинг.
+  const noElo = person(1, { side: "lonestar", minutes: 1, elo: 1000, games: 0 });
+  const rated = person(2, { side: "lonestar", minutes: 1, elo: 1500, games: 30 });
+  const rest = fill(20, "lonestar", 10, { minutes: 20 });
+  const other = fill(18, "valkyra", 40, { minutes: 20 });
+  const result = plan([noElo, rated, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    freshMin: 5,
+    fieldLockMin: 14,
+    gearSafeMin: 5,
+    maxMovesPerPass: 1,
+  });
+  assert.equal(result.moves[0].steamId, noElo.steamId);
 }
 
 console.log("balance-plan: ok");
