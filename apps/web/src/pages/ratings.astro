@@ -27,6 +27,14 @@ import Base from "../layouts/Base.astro";
       </select>
     </label>
     <label>Поиск<input id="q" placeholder="Ник" /></label>
+    <label>На странице
+      <select id="page-size">
+        <option value="10">10</option>
+        <option value="20" selected>20</option>
+        <option value="50">50</option>
+        <option value="100">100</option>
+      </select>
+    </label>
     <button class="btn-outline small" id="me" type="button">Найти себя</button>
     <button class="btn-outline small" id="cols-more" type="button" aria-pressed="false">Подробнее</button>
   </div>
@@ -66,7 +74,11 @@ import Base from "../layouts/Base.astro";
       </tbody>
     </table>
   </div>
-  <p class="ladder-more"><button class="btn-outline small" id="more" type="button" hidden>Дальше</button></p>
+  <p class="ladder-more">
+    <button class="btn-outline small" id="prev" type="button" disabled>Назад</button>
+    <span id="page-label"></span>
+    <button class="btn-outline small" id="next" type="button" disabled>Дальше</button>
+  </p>
   <section class="season-archive">
     <p class="eyebrow">Сезон 2 · навсегда</p>
     <h2>Итоги</h2>
@@ -119,19 +131,21 @@ import Base from "../layouts/Base.astro";
     }
     return num(raw);
   }
-  const PAGE = 40;
+  const pageSizeEl = document.querySelector<HTMLSelectElement>("#page-size")!;
+  const prevBtn = document.querySelector<HTMLButtonElement>("#prev");
+  const nextBtn = document.querySelector<HTMLButtonElement>("#next");
+  const pageLabel = document.querySelector("#page-label");
   let offset = 0;
-  let hasMore = false;
   let tail: Promise<void> = Promise.resolve();
-  const moreBtn = document.querySelector<HTMLButtonElement>("#more");
   const skeleton = `<tr class="skel-row"><td colspan="20"><span class="shimmer"></span></td></tr>`.repeat(5);
+  const pageSize = () => {
+    const size = Number(pageSizeEl.value);
+    return size === 10 || size === 20 || size === 50 || size === 100 ? size : 20;
+  };
   const moreKeys = new Set(["cash", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot"]);
   type Player = Record<string, string | number | null>;
   function eloText(player: Player) {
-    const base = num(player.elo_rating);
-    if (sort.value !== "elo" || player.active_days == null) return base;
-    const days = Math.max(0, Math.trunc(Number(player.active_days) || 0));
-    return `${base} · ${days}д`;
+    return num(player.elo_rating);
   }
   function rowHtml(player: Player, place: number, ranked: boolean, hot: number) {
     const name = displayName(player);
@@ -154,13 +168,12 @@ import Base from "../layouts/Base.astro";
   }
   async function paint(fresh: boolean) {
     if (fresh) {
-      offset = 0;
       rows.innerHTML = skeleton;
       podium.dataset.n = "0";
       podium.innerHTML = "";
-      if (moreBtn) moreBtn.hidden = true;
     }
-    const response = await fetch(`/api/ratings?sort=${encodeURIComponent(sort.value)}&q=${encodeURIComponent(q.value)}&offset=${offset}&limit=${PAGE}`);
+    const size = pageSize();
+    const response = await fetch(`/api/ratings?sort=${encodeURIComponent(sort.value)}&q=${encodeURIComponent(q.value)}&offset=${offset}&limit=${size}`);
     if (!response.ok) {
       if (fresh) {
         rows.innerHTML = "";
@@ -196,22 +209,20 @@ import Base from "../layouts/Base.astro";
     const hot = columns[sort.value] ?? 3;
     const start = offset;
     if (fresh) {
-      const placeNote = sort.value === "elo"
-        ? "Место по ELO учитывает дни на сервере за 14 дней: при близком рейтинге выше тот, кто играет чаще. Цифра — ELO, рядом дни."
-        : "ELO — по победам на сервере FOB; ур. — уровень ELO (1–40).";
+      const placeNote = "ELO — по победам и поражениям на сервере. Матч короче 20 минут не идёт в зачёт. Размер состава не важен.";
       note.textContent = [`Сезон ${data.season}. В списке ${total}.`, rewardNote, syncNote, placeNote].filter(Boolean).join(" ");
       document.querySelectorAll<HTMLTableCellElement>(".ladder th").forEach((cell, index) => {
         cell.classList.toggle("hot", index + 1 === hot);
       });
-      podium.dataset.n = ranked && players.length ? String(Math.min(players.length, 3)) : "0";
-      podium.innerHTML = ranked ? players.slice(0, 3).map((player, index) => {
+      podium.dataset.n = ranked && offset === 0 && players.length ? String(Math.min(players.length, 3)) : "0";
+      podium.innerHTML = ranked && offset === 0 ? players.slice(0, 3).map((player, index) => {
         const place = index + 1;
         const name = displayName(player);
         const crown = place === 1 ? `<span class="pod-crown" aria-hidden="true">♛</span>` : "";
         const eloLine = player.elo_rating != null
           ? `${eloText(player)} · ур. ${num(player.elo_level)}`
           : statText(player, sort.value);
-        const eloSmall = sort.value === "elo" ? "ELO · дни за 2 нед." : (labels[sort.value] ?? "");
+        const eloSmall = sort.value === "elo" ? "ELO" : (labels[sort.value] ?? "");
         return `<a class="pod pod-${place} ${tierOf(place)}" href="/p?id=${player.steam_id}" style="--i:${place === 1 ? 0 : place}">
           ${crown}
           <em>${place}</em>
@@ -222,21 +233,17 @@ import Base from "../layouts/Base.astro";
         </a>`;
       }).join("") : "";
       rows.innerHTML = players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot)).join("")
-        || `<tr><td colspan="20">Пока никого нет. Строка появится после снимка карьеры или игры на нашем сервере.</td></tr>`;
-    } else if (players.length) {
-      rows.insertAdjacentHTML("beforeend", players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot)).join(""));
+        || `<tr><td colspan="20">Пока никого нет. Строка появится после игры на нашем сервере.</td></tr>`;
     }
-    offset = start + players.length;
-    hasMore = Boolean(data.hasMore);
-    if (moreBtn) {
-      moreBtn.hidden = !hasMore;
-      moreBtn.disabled = false;
-      moreBtn.textContent = "Дальше";
-    }
+    const pages = Math.max(1, Math.ceil(total / size));
+    const page = Math.min(pages, Math.floor(offset / size) + 1);
+    if (pageLabel) pageLabel.textContent = total ? `${page} / ${pages}` : "";
+    if (prevBtn) prevBtn.disabled = offset <= 0;
+    if (nextBtn) nextBtn.disabled = offset + players.length >= total;
   }
   function load(reset: boolean | Event = true) {
-    const fresh = reset !== false;
-    const job = tail.then(() => paint(fresh));
+    if (reset !== false) offset = 0;
+    const job = tail.then(() => paint(true));
     tail = job.then(() => undefined, () => undefined);
     return job;
   }
@@ -261,23 +268,32 @@ import Base from "../layouts/Base.astro";
       return;
     }
     q.value = "";
-    await load(true);
-    for (let step = 0; step < 6 && !document.getElementById(`p-${id}`) && hasMore; step += 1) await load(false);
+    const probe = await fetch(`/api/ratings?sort=${encodeURIComponent(sort.value)}&limit=1&steam=${id}`).then((response) => response.json()).catch(() => null);
+    const place = Number(probe?.place);
+    if (!place) {
+      note.textContent = "Тебя нет в этом списке: на сервере ещё не было игры.";
+      return;
+    }
+    offset = Math.floor((place - 1) / pageSize()) * pageSize();
+    await load(false);
     const row = document.getElementById(`p-${id}`);
     if (!row) {
-      note.textContent = "Тебя нет в этом списке: профиль скрыт или ещё без входа.";
+      note.textContent = "Тебя нет на этой странице.";
       return;
     }
     document.querySelectorAll("tr.is-me").forEach((item) => item.classList.remove("is-me"));
     row.classList.add("is-me");
     row.scrollIntoView({ block: "center" });
   });
-  moreBtn?.addEventListener("click", () => { void load(false); });
-  if (moreBtn && "IntersectionObserver" in window) {
-    new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && hasMore) void load(false);
-    }, { rootMargin: "480px" }).observe(moreBtn);
-  }
+  pageSizeEl.addEventListener("change", () => { void load(true); });
+  prevBtn?.addEventListener("click", () => {
+    offset = Math.max(0, offset - pageSize());
+    void load(false);
+  });
+  nextBtn?.addEventListener("click", () => {
+    offset += pageSize();
+    void load(false);
+  });
   void load(true);
   const waitParams = new URLSearchParams(location.search);
   if (waitParams.get("sync") === "wait") {

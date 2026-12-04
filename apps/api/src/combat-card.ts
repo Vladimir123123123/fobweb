@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { sql } from "./db.js";
-import { MIN_FIELD_HISTORY, MIN_FIELD_WINRATE, MIN_PLAY_MINUTES } from "./match-rules.js";
+import { MIN_PLAY_MINUTES } from "./match-rules.js";
 import { cleanSide } from "./sides.js";
 
 export type CombatCard = {
@@ -25,6 +25,11 @@ export type CombatCard = {
   winrate: number | null;
   /** Сколько последних решённых игр вошло в винрейт, не больше 10. */
   winGames: number;
+  /** Винрейт по всем победам и поражениям в истории, не только по последним 10. */
+  careerWinrate: number | null;
+  careerWins: number;
+  careerLosses: number;
+  careerGames: number;
   /** Последние решённые игры, новые первыми. */
   form: Array<"win" | "loss">;
   history: PlayedMatch[];
@@ -106,27 +111,18 @@ function dedupeHistory(rows: Array<Record<string, unknown>>) {
     if (!fromRemote && twinRemote) continue;
     if (!rowTheater && twinTheater) Object.assign(twin, row);
   }
-  return kept.slice(0, 80);
+  kept.sort((a, b) => {
+    const left = a.ended_at ? new Date(String(a.ended_at)).getTime() : 0;
+    const right = b.ended_at ? new Date(String(b.ended_at)).getTime() : 0;
+    return right - left;
+  });
+  return kept;
 }
 
 const seasonClause = `AND (season = '' OR season = ?)`;
 // Старые записи часто без minutes — не режем их нулём. Новые: от 15 минут в матче.
 const playClause = `AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})`;
-const decidedClause = `AND result IN ('win', 'loss')`;
-// Размер поля по матчу целиком (MAX), иначе одна «кривая» строка выкидывает игру.
-// История: только нижний порог — раздутый field_size (>120) всё равно показываем.
-// Винрейт/форма: классика 80–120 (полные катки).
-const historyFieldClause = `AND match_key IN (
-  SELECT match_key FROM played_matches
-  GROUP BY match_key
-  HAVING MAX(COALESCE(field_size, 0)) BETWEEN ${MIN_FIELD_HISTORY} AND 120
-)
-AND ended_at IS NOT NULL`;
-const winrateFieldClause = `AND match_key IN (
-  SELECT match_key FROM played_matches
-  GROUP BY match_key
-  HAVING MAX(COALESCE(field_size, 0)) BETWEEN ${MIN_FIELD_WINRATE} AND 120
-)`;
+// Размер поля не режет историю и винрейт: в зачёт идёт любая сыгранная игра.
 
 /** Карточка боя на нашем сервере: счёт из ростера, оружие и дистанции из киллфида. */
 export async function combatCard(steamId: string): Promise<CombatCard | null> {
@@ -194,19 +190,18 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
   const deathRows = await sql<Array<{ n: number }>>`
     SELECT COUNT(*) AS n FROM server_kills WHERE victim_steam = ${steamId}
   `;
-  // История сезона: ≥15 мин, любое поле ≥2. Винрейт/форма — field 80–120.
+  // Полная хронология: наш фид и Nightwatch, от первого матча. Короткие тоже в списке.
   const historyRowsRaw = await sql.unsafe<Array<Record<string, unknown>>>(
     `SELECT match_key, ended_at, server_name, map_name, minutes, faction, result, place, field_size,
             kills, deaths, headshots, teamkills, weapon
      FROM played_matches
      WHERE steam_id = ?
        ${seasonClause}
-       ${playClause}
-       ${decidedClause}
-       ${historyFieldClause}
+       AND result IN ('win', 'loss', 'leave')
+       AND ended_at IS NOT NULL
        AND (map_name <> '' OR result <> '')
-     ORDER BY ended_at IS NULL, ended_at DESC, id DESC
-     LIMIT 160`,
+     ORDER BY ended_at DESC, id DESC
+     LIMIT 2000`,
     [steamId, season],
   );
   const { nightwatchMatches } = await import("./nightwatch.js");
@@ -223,38 +218,18 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     field_size: item.field,
     kills: item.kills,
     deaths: item.deaths,
+    assists: item.assists,
     headshots: item.headshots,
     teamkills: item.teamkills,
     weapon: item.weapon,
   }));
-  // Nightwatch — эталон (как в панели). Фид подмешиваем только если панели нет.
-  const historyRows = remoteRows.length
-    ? remoteRows.slice(0, 80)
-    : dedupeHistory(historyRowsRaw);
-  const lastRows = await sql.unsafe<Array<{ result: string }>>(
-    `SELECT result FROM played_matches
-     WHERE steam_id = ?
-       ${seasonClause}
-       ${playClause}
-       ${decidedClause}
-       ${winrateFieldClause}
-     ORDER BY ended_at IS NULL, ended_at DESC, id DESC
-     LIMIT 10`,
-    [steamId, season],
-  );
-  const rateRows = await sql.unsafe<Array<{ n: number; best: number | null }>>(
-    `SELECT COUNT(*) AS n, MAX(kills) AS best
-     FROM played_matches
-     WHERE steam_id = ?
-       ${seasonClause}
-       ${playClause}
-       ${decidedClause}
-       ${winrateFieldClause}`,
-    [steamId, season],
-  );
+  // Nightwatch — полная лента с открытия. Фид добавляет матчи, которых в панели нет.
+  const historyRows = dedupeHistory([...remoteRows, ...historyRowsRaw]);
   const history = historyRows.map((item) => {
     const kills = num(item.kills);
     const deaths = num(item.deaths);
+    const assists = item.assists == null || item.assists === "" ? null : num(item.assists);
+    const kda = assists == null ? null : Math.round(((kills + assists) / Math.max(1, deaths)) * 100) / 100;
     return {
       endedAt: iso(item.ended_at),
       server: String(item.server_name || ""),
@@ -266,7 +241,9 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
       field: item.field_size == null ? null : num(item.field_size),
       kills,
       deaths,
+      assists,
       kd: kills + deaths > 0 ? Math.round((deaths ? kills / deaths : kills) * 100) / 100 : 0,
+      kda,
       headshots: num(item.headshots),
       teamkills: num(item.teamkills),
       weapon: String(item.weapon || ""),
@@ -278,7 +255,7 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
      WHERE steam_id = ?
        ${seasonClause}
        ${playClause}
-       ${historyFieldClause}
+       AND ended_at IS NOT NULL
        AND faction <> ''
        AND (map_name <> '' OR result <> '')
      GROUP BY faction
@@ -286,22 +263,24 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
      LIMIT 1`,
     [steamId, season],
   );
-  const form = lastRows.map((item) => (item.result === "win" ? "win" : "loss") as "win" | "loss");
+  const decidedRows = history.filter((item) => item.result === "win" || item.result === "loss");
+  const form = decidedRows.slice(0, 10).map((item) => (item.result === "win" ? "win" : "loss") as "win" | "loss");
   const decided = form.length;
   const wins = form.filter((item) => item === "win").length;
   const winrate = decided > 0 ? Math.round((wins / decided) * 1000) / 10 : null;
+  const careerWins = decidedRows.filter((item) => item.result === "win").length;
+  const careerGames = decidedRows.length;
+  const careerLosses = careerGames - careerWins;
+  const careerWinrate = careerGames > 0 ? Math.round((careerWins / careerGames) * 1000) / 10 : null;
   const { playerElo } = await import("./elo.js");
   const eloCard = await playerElo(steamId);
   const feedKills = num(shots[0]?.kills);
   const hasFeed = feedKills > 0;
-  const playedNow = num(row.match_kills) > 0 || num(row.match_deaths) > 0;
-  const logged = num(rateRows[0]?.n);
-  const rounds = num(finished[0]?.n);
-  const matchCount = rounds > 0 ? rounds : logged;
   const kills = hasFeed ? feedKills : num(row.kills);
   const deaths = num(deathRows[0]?.n) > 0 ? num(deathRows[0]?.n) : num(row.deaths);
-  const matches = matchCount > 0 ? matchCount + (playedNow && rounds > 0 ? 1 : 0) : kills + deaths > 0 ? 1 : null;
-  const best = Math.max(num(finished[0]?.best), num(row.match_kills));
+  const historyBest = history.reduce((top, item) => Math.max(top, item.kills), 0);
+  const matches = history.length > 0 ? history.length : kills + deaths > 0 ? 1 : null;
+  const best = Math.max(num(finished[0]?.best), num(row.match_kills), historyBest);
   const headshots = hasFeed ? num(shots[0]?.headshots) : null;
   const faction = cleanSide(favoriteRows[0]?.faction) || cleanSide(row.faction);
   return {
@@ -329,6 +308,10 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
     })) : [],
     winrate,
     winGames: decided,
+    careerWinrate,
+    careerWins,
+    careerLosses,
+    careerGames,
     form,
     history,
     elo: eloCard.rating,

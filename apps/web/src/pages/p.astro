@@ -170,14 +170,15 @@ import Base from "../layouts/Base.astro";
         bestMatch?: number | null; matches?: number | null; perMatch?: number | null; faction?: string | null; side?: string | null;
         teamkills?: number | null; enemy?: { name?: string; count?: number } | null; target?: { name?: string; count?: number } | null;
         weapons?: Array<{ name?: string; kills?: number; headshots?: number }>; winrate?: number | null; winGames?: number; form?: string[];
+        careerWinrate?: number | null; careerWins?: number; careerLosses?: number; careerGames?: number;
         elo?: number | null; eloLevel?: number | null; eloGames?: number;
-        history?: Array<{ endedAt?: string | null; server?: string; map?: string; minutes?: number | null; faction?: string; result?: string; place?: number | null; field?: number | null; kills?: number; deaths?: number; kd?: number | null; headshots?: number; teamkills?: number; weapon?: string }>;
+        history?: Array<{ endedAt?: string | null; server?: string; map?: string; minutes?: number | null; faction?: string; result?: string; place?: number | null; field?: number | null; kills?: number; deaths?: number; assists?: number | null; kd?: number | null; kda?: number | null; headshots?: number; teamkills?: number; weapon?: string }>;
         since?: string | null; last?: string | null;
       } | null;
       const resultLabel = (result: string | undefined) => result === "win" ? "Победа" : result === "loss" ? "Поражение" : result === "leave" ? "Досрочный выход" : "—";
       const resultClass = (result: string | undefined) => result === "win" ? "win" : result === "loss" ? "loss" : "";
-      // API: сезон, ≥15 мин; винрейт отдельно (field ≥80).
-      const matches = (combat?.history ?? []).filter((item) => item.result === "win" || item.result === "loss");
+      // Полная хронология с открытия сервера: победы, поражения и досрочные выходы.
+      const matches = (combat?.history ?? []).filter((item) => item.result === "win" || item.result === "loss" || item.result === "leave");
       const matchTotal = Number(combat?.historyTotal ?? matches.length);
       const punishments = (profile.punishments ?? []) as Array<{ kind?: string; reason?: string; startedAt?: string | null; untilAt?: string | null; active?: boolean; liftedAt?: string | null }>;
       const term = (item: { untilAt?: string | null; active?: boolean; liftedAt?: string | null }) => item.untilAt ? `до ${stamp(item.untilAt)}` : item.active ? "до снятия" : item.liftedAt ? `снято ${stamp(item.liftedAt)}` : "—";
@@ -281,25 +282,24 @@ import Base from "../layouts/Base.astro";
             : "";
       const syncText = [rewardNote, syncNote].filter(Boolean).join(" ");
       const showEnded = matches.some((item) => stamp(item.endedAt));
-      const showServer = matches.some((item) => String(item.server || "").trim());
       const matchRows = (list: typeof matches) => list.map((item) => {
         const known = mapCard(String(item.map || ""));
         const mapTitle = known?.title || String(item.map || "");
-        const mapCell = mapTitle ? piece(known ? `/brand/maps/${known.file}-960.webp` : "", `${mapTitle}${item.minutes ? ` · ${num(item.minutes)} мин` : ""}`, "map") : "—";
+        const mapCell = mapTitle ? esc(mapTitle) : "—";
         const side = sideLabel(String(item.faction || ""));
         const sideCell = side ? piece(sideMark(side), side) : "—";
         const gun = String(item.weapon || "").trim();
         const gunCell = gun && gun.toLowerCase() !== "default" ? piece(gunIcon(gun) ? `/art/${gunIcon(gun)}` : "", gun, "gun") : "—";
         return `<tr>
           ${showEnded ? `<td>${esc(stamp(item.endedAt) || "—")}</td>` : ""}
-          ${showServer ? `<td>${esc(item.server || "—")}</td>` : ""}
           <td>${mapCell}</td>
           <td class="${factionTone(side)}">${sideCell}</td>
           <td class="${resultClass(item.result)}">${resultLabel(item.result)}</td>
           <td>${item.place ? `#${num(item.place)}${item.field ? ` из ${num(item.field)}` : ""}` : "—"}</td>
           <td>${num(item.kills)}</td>
+          <td>${item.assists == null ? "—" : num(item.assists)}</td>
           <td>${num(item.deaths)}</td>
-          <td>${item.kd == null ? "—" : Number(item.kd).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>${item.kda == null ? "—" : Number(item.kda).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
           <td>${num(item.headshots)}</td>
           <td>${num(item.teamkills)}</td>
           <td>${gunCell}</td>
@@ -417,7 +417,7 @@ import Base from "../layouts/Base.astro";
           <dl class="dossier-fold">
             <div><dt>ELO</dt><dd>${combat?.elo != null ? num(combat.elo) : "—"}</dd></div>
             <div><dt>Уровень</dt><dd>${combat?.eloLevel != null ? num(combat.eloLevel) : "—"}</dd></div>
-            <div><dt>Дни</dt><dd>${Number.isFinite(Number(profile.activityDays)) ? num(Number(profile.activityDays)) : "—"}<small> / 14</small></dd></div>
+            <div><dt>Игры</dt><dd>${combat?.eloGames != null ? num(combat.eloGames) : "—"}</dd></div>
             <div><dt>K/D</dt><dd>${combat?.kd != null && combat.kd !== "" && Number.isFinite(Number(combat.kd)) ? Number(combat.kd).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "—"}</dd></div>
           </dl>
           ${syncText ? `<p class="note dossier-alert" id="sync-note">${esc(syncText)}</p>` : `<p class="note" id="sync-note"></p>`}
@@ -454,8 +454,15 @@ import Base from "../layouts/Base.astro";
                   <b>${combat.winrate == null ? "—" : `${Number(combat.winrate).toFixed(0)}%`}</b>
                 </div>
                 <span>Винрейт · последние 10</span>
-                <small>${Number(combat.winGames) > 0 ? `${num(combat.winGames)} ${Number(combat.winGames) === 1 ? "матч" : Number(combat.winGames) < 5 ? "матча" : "матчей"} · от 80 игроков` : "Матчи от 80 игроков, 15+ мин"}</small>
+                <small>${Number(combat.winGames) > 0 ? `по ${num(combat.winGames)} последним матчам` : "ещё нет матчей"}</small>
                 ${(combat.form ?? []).length ? `<div class="form" role="img" aria-label="Последние игры">${(combat.form ?? []).slice().reverse().map((item) => `<i class="${item === "win" ? "win" : "loss"}" title="${item === "win" ? "Победа" : "Поражение"}"></i>`).join("")}</div>` : ""}
+              </div>
+              <div class="tile tile-win">
+                <div class="tile-ring" style="--p:${Math.max(0, Math.min(100, Number(combat.careerWinrate) || 0))}" aria-hidden="true">
+                  <b>${combat.careerWinrate == null ? "—" : `${Number(combat.careerWinrate).toFixed(0)}%`}</b>
+                </div>
+                <span>Винрейт · все матчи</span>
+                <small>${Number(combat.careerGames) > 0 ? `${num(combat.careerWins)} побед из ${num(combat.careerGames)}` : "ещё нет матчей"}</small>
               </div>
               <div class="tile">
                 <span>ELO · FOB</span>
@@ -509,12 +516,12 @@ import Base from "../layouts/Base.astro";
           ${matches.length ? `<section class="match-log">
             <header>
               <p class="eyebrow">Матчи</p>
-              <p>Сезон · 15+ мин · Nightwatch + наш фид</p>
+              <p>С открытия сервера · все матчи</p>
             </header>
             <div class="match-scroll">
               <table>
                 <thead>
-                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}${matches.some((item) => String(item.server || "").trim()) ? "<th>Сервер</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th>Место</th><th>У</th><th>С</th><th>К/Д</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
+                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th>Место</th><th>У</th><th title="Помощь">П</th><th>С</th><th title="(убийства + помощь) / смерти">КДА</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
                 </thead>
                 <tbody id="match-rows">
                   ${matchRows(matches)}
@@ -522,7 +529,7 @@ import Base from "../layouts/Base.astro";
               </table>
             </div>
             ${matchTotal > matches.length ? `<button class="btn-outline small" id="more-matches" type="button" data-offset="${matches.length}">Ещё матчи</button>` : ""}
-          </section>` : `<p class="note">Матчей от 15 минут пока нет.</p>`}
+          </section>` : `<p class="note">Матчей пока нет.</p>`}
           </div>
           <div data-dossier-pane="classes" hidden>
           <section class="dossier-split">
@@ -592,7 +599,7 @@ import Base from "../layouts/Base.astro";
         try {
           const response = await fetch(`/api/players/${id}/matches?offset=${offset}&limit=25`);
           const data = response.ok ? await response.json() : null;
-          const list = (Array.isArray(data?.matches) ? data.matches : []).filter((item: { result?: string }) => item.result === "win" || item.result === "loss");
+          const list = (Array.isArray(data?.matches) ? data.matches : []).filter((item: { result?: string }) => item.result === "win" || item.result === "loss" || item.result === "leave");
           const body = document.querySelector("#match-rows");
           if (body && list.length) body.insertAdjacentHTML("beforeend", matchRows(list));
           const next = offset + (Array.isArray(data?.matches) ? data.matches.length : 0);

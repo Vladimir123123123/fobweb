@@ -1,11 +1,10 @@
 import { sideKeyOf } from "./sides.js";
 
-/** Минимум минут в матче, чтобы строка попала в историю / винрейт / ELO. */
+/** Минимум минут игрока в матче, чтобы строка попала в историю / винрейт / ELO. */
 export const MIN_PLAY_MINUTES = 15;
-/** История профиля — любой осмысленный размер поля (не отсекаем «катки» и недобор). */
+/** Размер поля больше не режет статистику и ELO. Константы оставлены для старых вызовов. */
 export const MIN_FIELD_HISTORY = 2;
-/** Винрейт и ELO — только при таком field_size на закрытии. */
-export const MIN_FIELD_WINRATE = 80;
+export const MIN_FIELD_WINRATE = 0;
 
 /** Победа или поражение. От 15 минут в матче — результат по стороне, даже если вышел раньше. */
 export function matchResult(faction: string, winner: string, left: boolean, playMinutes: number | null = null) {

@@ -1742,7 +1742,8 @@ body.fit .foot { padding: 8px 0 10px; }
 .skel i { height: 38px; }
 .profile-skel i:first-child { height: 220px; }
 .skel-row .shimmer { height: 28px; }
-.ladder-more { display: flex; justify-content: center; margin: 16px 0 8px; }
+.ladder-more { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 16px 0 8px; }
+.ladder-more span { color: var(--muted); font-size: 13px; letter-spacing: 0.06em; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

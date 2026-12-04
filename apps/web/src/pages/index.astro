@@ -198,9 +198,8 @@ const phase = phaseForDate();
             const who = /^\d{17}$/.test(id) ? `<a href="/p?id=${id}">${name}</a>` : name;
             const elo = row.elo_rating != null ? Math.round(Number(row.elo_rating)) : null;
             const level = row.elo_level != null ? Number(row.elo_level) : null;
-            const days = row.active_days != null ? Math.max(0, Math.trunc(Number(row.active_days) || 0)) : null;
             const score = elo != null
-              ? `ELO ${elo}${level != null ? ` · ур. ${level}` : ""}${days != null ? ` · ${days} дн.` : ""}`
+              ? `ELO ${elo}${level != null ? ` · ур. ${level}` : ""}`
               : "ELO —";
             return `<li><b>${i + 1}</b><span>${who}${tag}</span><em>${score}</em></li>`;
           }).join("")}</ol>`

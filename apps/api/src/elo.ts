@@ -1,11 +1,12 @@
 import { sql } from "./db.js";
-import { MIN_FIELD_WINRATE, MIN_PLAY_MINUTES } from "./match-rules.js";
+import { MIN_PLAY_MINUTES } from "./match-rules.js";
 
 export const ELO_START = 1000;
-/** Сколько дней назад смотрим явки. Полный вес — неделя из этого окна. */
+/** Матч короче этого в ELO не идёт. Считаем по часам матча или по самой долгой явке. */
+export const ELO_MIN_MATCH_MINUTES = 20;
+/** Сколько дней назад смотрим явки. На место в топе больше не влияет. */
 export const ELO_ACTIVITY_DAYS = 14;
 export const ELO_ACTIVITY_CAP = 7;
-/** Один день на сервере ≈ 10 ELO. Уровень (50) всё ещё сильнее редкой игры. */
 export const ELO_ACTIVITY_WEIGHT = 10;
 const ELO_K = 24;
 const ELO_FLOOR = 100;
@@ -25,11 +26,9 @@ export function eloLevel(rating: number) {
   return Math.max(1, Math.min(40, Math.floor((safe - 750) / 50) + 1));
 }
 
-/** Место в топе: ELO плюс дни на сервере. Редкая игра не обгоняет регулярную при близком рейтинге. */
-export function eloRankScore(rating: number, activeDays: number) {
-  const base = Number.isFinite(rating) ? rating : 0;
-  const days = Math.max(0, Math.min(ELO_ACTIVITY_CAP, Math.floor(Number(activeDays) || 0)));
-  return base + days * ELO_ACTIVITY_WEIGHT;
+/** Место в топе — сам ELO. Дни на сервере в порядок не входят. */
+export function eloRankScore(rating: number, _activeDays = 0) {
+  return Number.isFinite(rating) ? rating : 0;
 }
 
 /** Явки за окно: день матча от 15 минут или день сида от 10 минут. */
@@ -67,7 +66,25 @@ export async function activityDaysOf(steamId: string) {
 
 export function eloRankSql(ratingColumn = "e.rating") {
   if (!/^[\w.]+$/.test(ratingColumn)) throw new Error("bad rating column");
-  return `(COALESCE(${ratingColumn}, 0) + LEAST(COALESCE(act.days, 0), ${ELO_ACTIVITY_CAP}) * ${ELO_ACTIVITY_WEIGHT})`;
+  return `COALESCE(${ratingColumn}, 0)`;
+}
+
+/** Длинный матч: часы от старта до конца или самая долгая явка. Без обеих цифр матч не выкидываем. */
+export async function matchLongEnough(matchKey: string) {
+  const rows = await sql<Array<{ clock_min: number | null; play_min: number | null; known: number }>>`
+    SELECT
+      TIMESTAMPDIFF(MINUTE, MIN(mc.started_at), MAX(pm.ended_at)) AS clock_min,
+      MAX(pm.minutes) AS play_min,
+      (MIN(mc.started_at) IS NOT NULL OR MAX(pm.minutes) IS NOT NULL) AS known
+    FROM played_matches pm
+    LEFT JOIN match_clock mc ON mc.match_id = pm.match_key
+    WHERE pm.match_key = ${matchKey}
+  `;
+  const row = rows[0];
+  if (!row || !Number(row.known)) return true;
+  const clock = row.clock_min == null ? 0 : Number(row.clock_min);
+  const play = row.play_min == null ? 0 : Number(row.play_min);
+  return Math.max(clock, play) >= ELO_MIN_MATCH_MINUTES;
 }
 
 function expectedScore(mine: number, opp: number) {
@@ -123,23 +140,23 @@ async function ratingsOf(ids: string[]) {
 async function writeRatings(
   updates: Array<{ steamId: string; rating: number; win: boolean }>,
 ) {
-  for (const row of updates) {
-    await sql`
-      INSERT INTO player_elo (steam_id, rating, games, wins, losses)
-      VALUES (
-        ${row.steamId},
-        ${row.rating},
-        1,
-        ${row.win ? 1 : 0},
-        ${row.win ? 0 : 1}
-      )
-      ON DUPLICATE KEY UPDATE
-        rating = VALUES(rating),
-        games = games + 1,
-        wins = wins + ${row.win ? 1 : 0},
-        losses = losses + ${row.win ? 0 : 1},
-        updated_at = CURRENT_TIMESTAMP(3)
-    `;
+  const chunk = 80;
+  for (let offset = 0; offset < updates.length; offset += chunk) {
+    const part = updates.slice(offset, offset + chunk);
+    const marks = part.map(() => "(?, ?, 1, ?, ?)").join(", ");
+    const values: unknown[] = [];
+    for (const row of part) values.push(row.steamId, row.rating, row.win ? 1 : 0, row.win ? 0 : 1);
+    await sql.unsafe(
+      `INSERT INTO player_elo (steam_id, rating, games, wins, losses)
+       VALUES ${marks}
+       ON DUPLICATE KEY UPDATE
+         rating = VALUES(rating),
+         games = games + 1,
+         wins = wins + VALUES(wins),
+         losses = losses + VALUES(losses),
+         updated_at = CURRENT_TIMESTAMP(3)`,
+      values,
+    );
   }
 }
 
@@ -152,6 +169,10 @@ export async function applyMatchElo(matchKey: string) {
     SELECT COUNT(*) AS n FROM elo_applied WHERE match_key = ${id}
   `;
   if (Number(seen[0]?.n || 0) > 0) return false;
+  if (!(await matchLongEnough(id))) {
+    await sql`INSERT IGNORE INTO elo_applied (match_key) VALUES (${id})`;
+    return false;
+  }
 
   const rows = await sql<SideRow[]>`
     SELECT steam_id, faction, result, kills, deaths
@@ -160,7 +181,6 @@ export async function applyMatchElo(matchKey: string) {
       AND result IN ('win', 'loss')
       AND faction <> ''
       AND steam_id REGEXP '^[0-9]{17}$'
-      AND COALESCE(field_size, 0) BETWEEN ${MIN_FIELD_WINRATE} AND 120
       AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})
   `;
   if (rows.length < 4) {
@@ -229,15 +249,35 @@ export async function recomputeAllElo() {
   await sql`DELETE FROM elo_applied`;
   await sql`DELETE FROM player_elo`;
   const matches = await sql<Array<{ match_key: string }>>`
-    SELECT match_key
-    FROM played_matches
-    WHERE result IN ('win', 'loss')
-      AND match_key NOT LIKE 'legacy-%'
-      AND COALESCE(field_size, 0) BETWEEN ${MIN_FIELD_WINRATE} AND 120
-      AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})
-    GROUP BY match_key
-    HAVING SUM(result = 'win') > 0 AND SUM(result = 'loss') > 0
-    ORDER BY MIN(ended_at) ASC, match_key ASC
+    SELECT pm.match_key
+    FROM played_matches pm
+    LEFT JOIN match_clock mc ON mc.match_id = pm.match_key
+    WHERE pm.result IN ('win', 'loss')
+      AND pm.match_key NOT LIKE 'legacy-%'
+      AND (
+        pm.match_key LIKE 'nw:%'
+        OR NOT EXISTS (
+          SELECT 1
+          FROM played_matches feed
+          JOIN played_matches nw
+            ON nw.steam_id = feed.steam_id
+           AND nw.match_key LIKE 'nw:%'
+           AND nw.ended_at IS NOT NULL
+           AND feed.ended_at IS NOT NULL
+           AND ABS(TIMESTAMPDIFF(MINUTE, nw.ended_at, feed.ended_at)) <= 30
+          WHERE feed.match_key = pm.match_key
+        )
+      )
+    GROUP BY pm.match_key
+    HAVING SUM(pm.result = 'win') > 0 AND SUM(pm.result = 'loss') > 0
+      AND (
+        GREATEST(
+          COALESCE(TIMESTAMPDIFF(MINUTE, MIN(mc.started_at), MAX(pm.ended_at)), 0),
+          COALESCE(MAX(pm.minutes), 0)
+        ) >= ${ELO_MIN_MATCH_MINUTES}
+        OR (MIN(mc.started_at) IS NULL AND MAX(pm.minutes) IS NULL)
+      )
+    ORDER BY MIN(pm.ended_at) ASC, pm.match_key ASC
   `;
   let n = 0;
   for (const row of matches) {
@@ -248,8 +288,8 @@ export async function recomputeAllElo() {
 
 export async function ensureEloBootstrap() {
   await ensureTables();
-  // v3: прошлый bootstrap отметился, а в elo_applied остались 1–2 матча — у большинства «—».
-  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v3', '1')`;
+  // v5: хронология Nightwatch с открытия сервера, без двойного зачёта фида.
+  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v5', '1')`;
   if (!mark.length) return 0;
   return recomputeAllElo();
 }

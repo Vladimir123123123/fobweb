@@ -12,6 +12,8 @@ const pool = mysql.createPool({
   database: decodeURIComponent(url.pathname.replace(/^\//, "")),
   connectionLimit: 10,
   connectTimeout: 10_000,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10_000,
   charset: "utf8mb4",
   timezone: "Z",
   typeCast(field, next) {

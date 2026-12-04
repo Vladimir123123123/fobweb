@@ -1445,7 +1445,7 @@ app.get("/api/players/:steamId/matches", async (request, reply) => {
   const steamId = (request.params as { steamId: string }).steamId;
   if (!/^\d{17}$/.test(steamId)) return notFound(reply);
   const query = request.query as Record<string, unknown>;
-  const offset = Math.min(500, Math.max(0, Math.trunc(Number(query.offset) || 0)));
+  const offset = Math.min(4000, Math.max(0, Math.trunc(Number(query.offset) || 0)));
   const limit = pageLimit(query.limit, HISTORY_PAGE, 50);
   const { value } = await playerCache.get(steamId, () => buildPlayer(steamId));
   if (!value) return notFound(reply);
