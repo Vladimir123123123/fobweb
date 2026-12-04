@@ -244,8 +244,9 @@ export function planBalance(input: {
   const lead = spread(scores);
   const inGrace = settings.startGraceMin > 0 && matchAge < settings.startGraceMin;
   // Пауза старта: мелкий перекос терпим (загрузка), крупный 21 vs 44 всё же ровняем.
+  // С Manticore уводим даже в паузе — третья сторона неиграбельна.
   const graceCountFloor = Math.max(8, settings.severeCount * 2);
-  if (inGrace && gaps.count < graceCountFloor) {
+  if (inGrace && gaps.count < graceCountFloor && !exilePool.length) {
     const left = Math.max(1, Math.ceil(settings.startGraceMin - matchAge));
     return empty(`Матч только начался, переводы через ${left} мин — успейте загрузиться.`);
   }
@@ -288,13 +289,13 @@ export function planBalance(input: {
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
     if (taken.has(player.steamId) || player.pending) return false;
-    // Живых не трогаем: закуп сгорает. Ждём смерть (или выкл. waitDeath).
-    if (settings.waitDeath && !player.deadOk) return false;
-    // 3-я сторона: свежих уводим всегда; кого недавно уже кидали и он уже в матче — не жжём закуп.
+    // 3-я сторона (Manticore) уводим сразу — там играть нельзя, ждать смерть не нужно.
     if (reason === "side") {
       if (!player.cooled) return true;
       return player.minutes < 3;
     }
+    // Живых на играбельных сторонах не трогаем: закуп сгорает. Ждём смерть (или выкл. waitDeath).
+    if (settings.waitDeath && !player.deadOk) return false;
     // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
     if (player.cooled) {
       return reason === "count" && gaps.count >= settings.severeCount;

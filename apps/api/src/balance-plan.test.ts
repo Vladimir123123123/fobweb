@@ -400,10 +400,20 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Первые минуты матча — никого не трогаем, даже с Manticore.
+  // Первые минуты матча — людей на LS/VK не трогаем, с Manticore уводим.
   const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
   const exile = fill(3, "manticore", 40);
   const result = plan([...home, ...exile], { startGraceMin: 4, maxMovesPerPass: 4, minPlayers: 4 }, {
+    matchAgeMin: 1,
+  });
+  assert.equal(result.moves.length, 3);
+  assert.equal(result.moves.every((move) => move.reason === "side"), true);
+}
+
+{
+  // Пауза старта без третьей стороны — ждём загрузку.
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const result = plan(home, { startGraceMin: 4, maxMovesPerPass: 4, minPlayers: 4 }, {
     matchAgeMin: 1,
   });
   assert.equal(result.moves.length, 0);
