@@ -1,6 +1,30 @@
 import { sql, type Sql } from "./db.js";
+import { VIP_ROSTER } from "./vip-roster.js";
 
 export type Office = "leader" | "deputy";
+
+function cleanClanTag(raw: string) {
+  const tag = String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+  // На сайте сквад KRIG, в никах иногда пишут KRIEG.
+  if (tag === "KRIEG") return "KRIG";
+  return tag;
+}
+
+function tagFromVipName(name: string) {
+  const match = String(name || "").match(/\[\s*([A-Za-z0-9][A-Za-z0-9 ._-]{0,10})\s*\]/);
+  return match ? cleanClanTag(match[1]) : "";
+}
+
+function endOfUtcDay(isoDate: string) {
+  const text = String(isoDate || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return null;
+  const until = new Date(`${text.slice(0, 10)}T23:59:59.000Z`);
+  return Number.isNaN(until.getTime()) ? null : until;
+}
 
 type SlotRow = {
   id: number;
@@ -256,7 +280,7 @@ export async function enqueueSquadNickBackfill() {
   return { members: rows.length, queued };
 }
 
-/** Носители активных клановых слотов сайта → роль [TAG] в Discord. */
+/** Носители активных клановых слотов сайта + VIP_ROSTER с [TAG] → роль в Discord. */
 export async function activeClanSlotHolders() {
   const rows = await sql<
     Array<{ discord_id: string; tag: string; until_at: Date | string; steam_id: string }>
@@ -270,15 +294,51 @@ export async function activeClanSlotHolders() {
       AND u.discord_id IS NOT NULL AND u.discord_id <> ''
     ORDER BY s.tag, sl.until_at
   `;
-  return rows.map((row) => {
+  const byDiscord = new Map<string, { discordId: string; steamId: string; tag: string; until: string }>();
+  for (const row of rows) {
     const until = row.until_at instanceof Date ? row.until_at : new Date(row.until_at);
-    return {
-      discordId: String(row.discord_id),
+    const discordId = String(row.discord_id);
+    const tag = cleanClanTag(String(row.tag || ""));
+    if (!tag || !/^\d+$/.test(discordId) || Number.isNaN(until.getTime())) continue;
+    byDiscord.set(discordId, {
+      discordId,
       steamId: String(row.steam_id),
-      tag: String(row.tag || "").replace(/[^A-Z0-9]/g, "").slice(0, 8),
-      until: Number.isNaN(until.getTime()) ? "" : until.toISOString(),
-    };
-  }).filter((row) => row.tag && /^\d+$/.test(row.discordId) && row.until);
+      tag,
+      until: until.toISOString(),
+    });
+  }
+
+  const rosterSteam = [...new Set(VIP_ROSTER.map((row) => row.steamId).filter((id) => /^\d{17}$/.test(id)))];
+  if (rosterSteam.length) {
+    const placeholders = rosterSteam.map(() => "?").join(",");
+    const linked = await sql.unsafe<Array<{ steam_id: string; discord_id: string | null }>>(
+      `SELECT steam_id, discord_id FROM users WHERE steam_id IN (${placeholders})`,
+      rosterSteam,
+    );
+    const discordBySteam = new Map(
+      linked.map((row) => [String(row.steam_id), String(row.discord_id || "")]),
+    );
+    const now = Date.now();
+    for (const card of VIP_ROSTER) {
+      const tag = tagFromVipName(card.name);
+      if (!tag) continue;
+      const until = endOfUtcDay(card.until);
+      if (!until || until.getTime() <= now) continue;
+      const steamId = String(card.steamId || "");
+      const discordId = discordBySteam.get(steamId) || "";
+      if (!/^\d{17}$/.test(steamId) || !/^\d+$/.test(discordId)) continue;
+      const prev = byDiscord.get(discordId);
+      if (prev && new Date(prev.until).getTime() >= until.getTime()) continue;
+      byDiscord.set(discordId, {
+        discordId,
+        steamId,
+        tag,
+        until: until.toISOString(),
+      });
+    }
+  }
+
+  return [...byDiscord.values()].sort((a, b) => a.tag.localeCompare(b.tag) || a.discordId.localeCompare(b.discordId));
 }
 
 export async function pendingNickJobs() {
