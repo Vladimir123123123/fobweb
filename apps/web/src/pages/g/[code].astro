@@ -260,8 +260,8 @@ export function getStaticPaths() {
         </form>
         <div id="balance-live"></div>
         <h2>Журнал переводов</h2>
-        <p class="note">Строка помнит матч, в котором перевод сработал.</p>
-        <div class="desk-list" id="balance-log"></div>
+        <p class="note">Сгруппирован по матчу. Иконки — стороны перевода.</p>
+        <div class="bal-log" id="balance-log"></div>
       </section>
       <section class="desk" data-desk="access" hidden>
         <h2>Топ сезона ${esc(String(data.season ?? ""))}</h2>
@@ -717,6 +717,30 @@ export function getStaticPaths() {
       if (Number.isNaN(date.getTime())) return "";
       return date.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     };
+    const sideMeta = (name: string) => {
+      const key = String(name || "").toLowerCase();
+      if (key.includes("valk")) return { file: "vk", tone: "valk", label: "Valkyra" };
+      if (key.includes("mant")) return { file: "mc", tone: "mant", label: "Manticore" };
+      if (key.includes("lone") || key.includes("star")) return { file: "ls", tone: "lone", label: "Lonestar" };
+      return { file: "", tone: "", label: String(name || "?").trim() || "?" };
+    };
+    const sideChip = (name: string) => {
+      const meta = sideMeta(name);
+      if (!meta.file) return `<span class="bal-side">${esc(meta.label)}</span>`;
+      return `<span class="bal-side ${meta.tone}"><img src="/brand/factions/${meta.file}.webp" alt="" width="18" height="18" loading="lazy">${esc(meta.label)}</span>`;
+    };
+    const sidePathHtml = (from: string, to: string) => (
+      `<span class="bal-path">${sideChip(from)}<span class="bal-arrow" aria-hidden="true">→</span>${sideChip(to)}</span>`
+    );
+    const cleanDetail = (detail: string, from: string, to: string) => {
+      let text = String(detail || "").replace(/\s+/g, " ").trim();
+      if (from && to) {
+        const escRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        text = text.replace(new RegExp(`^${escRe(from)}\\s*→\\s*${escRe(to)}[,:]?\\s*`, "i"), "");
+      }
+      text = text.replace(/\s*·?\s*матч\s+[0-9a-f-]{8,}/i, "").trim();
+      return text;
+    };
     const paintBalance = (board: {
       settings: Record<string, string | number | boolean | string[]>;
       log: Array<Record<string, string | number | boolean | null>>;
@@ -750,26 +774,47 @@ export function getStaticPaths() {
         const held = live?.held;
         const sides = (live?.sides || []).map((side) => {
           const tags = side.tags.map((tag) => `[${esc(tag.tag)}] ${tag.count}`).join(", ") || "тегов нет";
-          return `<article class="balance-side"><b>${esc(side.name)}</b><p>${side.count} людей · ELO ${side.avgElo}</p><p>${tags}</p></article>`;
+          const meta = sideMeta(side.name);
+          const title = meta.file
+            ? `<b class="bal-side ${meta.tone}"><img src="/brand/factions/${meta.file}.webp" alt="" width="22" height="22" loading="lazy">${esc(side.name)}</b>`
+            : `<b>${esc(side.name)}</b>`;
+          return `<article class="balance-side">${title}<p>${side.count} людей · ELO ${side.avgElo}</p><p>${tags}</p></article>`;
         }).join("");
-        const planned = (live?.planned || []).map((move) => `<div class="desk-row"><p class="grow">${esc(move.name)}${move.tag ? ` [${esc(move.tag)}]` : ""} · ${esc(move.from)} → ${esc(move.to)}</p><span class="desk-state">${esc(reasonName[move.reason] || move.reason)}</span><p>${esc(move.detail)}</p></div>`).join("");
+        const planned = (live?.planned || []).map((move) => {
+          const detail = cleanDetail(move.detail, move.from, move.to);
+          return `<article class="bal-log-row"><div class="bal-log-row__top"><span class="bal-log-who">${esc(move.name)}${move.tag ? ` <b>[${esc(move.tag)}]</b>` : ""}</span>${sidePathHtml(move.from, move.to)}<span class="desk-state">${esc(reasonName[move.reason] || move.reason)}</span></div>${detail ? `<p class="bal-log-detail">${esc(detail)}</p>` : ""}</article>`;
+        }).join("");
         liveBox.innerHTML = `
           <h2>Сейчас на сервере</h2>
-          <p class="note">${esc(live?.canMoveNote || "Состав ещё не прочитан.")}${live?.matchId ? ` Матч ${esc(live.matchId)}.` : " Матч ещё не размечен."}${live?.map ? ` Карта ${esc(live.map)}.` : ""}</p>
+          <p class="note">${esc(live?.canMoveNote || "Состав ещё не прочитан.")}${live?.matchId ? ` Матч <code title="${esc(live.matchId)}">${esc(live.matchId.slice(0, 8))}</code>.` : " Матч ещё не размечен."}${live?.map ? ` Карта ${esc(live.map)}.` : ""}</p>
           <p class="note">${esc(live?.note || "")}</p>
           ${gaps ? `<p class="note">Разрыв: люди ${gaps.count}, теги ${gaps.tag}, ELO ${gaps.elo}, очки ${gaps.score ?? 0}. Держится: люди ${held?.count ?? 0} с, теги ${held?.tag ?? 0} с, ELO ${held?.elo ?? 0} с, очки ${held?.score ?? 0} с.</p>` : ""}
           <div class="balance-sides">${sides || "<p class=\"note\">Игроков на сторонах нет.</p>"}</div>
-          ${planned ? `<h2>Ближайший перевод</h2><div class="desk-list">${planned}</div>` : ""}
+          ${planned ? `<h2>Ближайший перевод</h2><div class="bal-log">${planned}</div>` : ""}
         `;
       }
       const log = gate.querySelector("#balance-log");
       if (log) {
-        log.innerHTML = board.log.map((row) => {
-          const who = String(row.persona || row.steam_id || "сервер");
-          const tag = row.tag ? ` [${esc(String(row.tag))}]` : "";
-          const path = row.from_faction ? `${esc(String(row.from_faction))} → ${esc(String(row.to_faction))}` : "";
-          const failed = Number(row.ok) === 0 ? " · не вышло" : "";
-          return `<div class="desk-row"><p class="grow">${balanceWhen(String(row.created_at || ""))} · ${esc(who)}${tag} ${path}</p><span class="desk-state">${esc(reasonName[String(row.reason)] || String(row.reason))}${failed}</span><p>${esc(String(row.detail || ""))}${row.match_id ? ` · матч ${esc(String(row.match_id))}` : ""}</p></div>`;
+        const groups = new Map<string, typeof board.log>();
+        for (const row of board.log) {
+          const key = String(row.match_id || "без матча");
+          const list = groups.get(key) ?? [];
+          list.push(row);
+          groups.set(key, list);
+        }
+        log.innerHTML = [...groups.entries()].map(([matchId, rows]) => {
+          const short = matchId.length > 8 && matchId !== "без матча" ? matchId.slice(0, 8) : matchId;
+          const items = rows.map((row) => {
+            const who = String(row.persona || row.steam_id || "сервер");
+            const tag = row.tag ? ` <b>[${esc(String(row.tag))}]</b>` : "";
+            const from = String(row.from_faction || "");
+            const to = String(row.to_faction || "");
+            const failed = Number(row.ok) === 0;
+            const detail = cleanDetail(String(row.detail || ""), from, to);
+            const path = from || to ? sidePathHtml(from || "?", to || "?") : "";
+            return `<article class="bal-log-row${failed ? " is-fail" : ""}"><div class="bal-log-row__top"><time>${balanceWhen(String(row.created_at || ""))}</time><span class="bal-log-who">${esc(who)}${tag}</span>${path}<span class="desk-state">${esc(reasonName[String(row.reason)] || String(row.reason))}${failed ? " · стоп" : ""}</span></div>${detail ? `<p class="bal-log-detail">${esc(detail)}</p>` : ""}</article>`;
+          }).join("");
+          return `<section class="bal-log-match"><header class="bal-log-match__h"><span>матч</span><code title="${esc(matchId)}">${esc(short)}</code><span class="bal-log-match__n">${rows.length}</span></header>${items}</section>`;
         }).join("") || "<p class=\"note\">Переводов ещё не было.</p>";
       }
     };

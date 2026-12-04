@@ -1047,8 +1047,29 @@ label.check input { width: auto; }
 .balance-grid small { color: var(--muted); line-height: 1.35; }
 .balance-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
 .balance-side { border: 1px solid var(--line); padding: 12px; background: var(--bg-2); }
-.balance-side b { display: block; font-size: 18px; }
+.balance-side b { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+.balance-side b img { width: 22px; height: 22px; object-fit: contain; flex: 0 0 auto; }
 .balance-side p { margin: 6px 0 0; }
+.bal-side { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+.bal-side img { width: 18px; height: 18px; object-fit: contain; flex: 0 0 auto; }
+.bal-side.lone { color: #7eb6ff; }
+.bal-side.valk { color: #ff6a5a; }
+.bal-side.mant { color: #6fdb8c; }
+.bal-path { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bal-arrow { color: var(--muted); font-size: 14px; }
+.bal-log { display: grid; gap: 14px; margin-top: 8px; }
+.bal-log-match { border: 1px solid var(--line); background: var(--bg-2); }
+.bal-log-match__h { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+.bal-log-match__h code { color: #fff; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.bal-log-match__n { margin-left: auto; color: var(--accent); }
+.bal-log-row { display: grid; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bal-log-row:last-child { border-bottom: 0; }
+.bal-log-row.is-fail { background: rgba(226, 59, 59, 0.08); }
+.bal-log-row__top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bal-log-row__top time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 7.5rem; }
+.bal-log-who { color: #fff; min-width: 0; }
+.bal-log-who b { color: var(--accent); font-weight: 600; }
+.bal-log-detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .desk-nav { display: flex; flex-wrap: wrap; gap: 0; margin: 4px 0 18px; border-bottom: 1px solid var(--line); }
 .desk-nav button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit; letter-spacing: 0.06em; text-transform: uppercase; padding: 10px 14px; cursor: pointer; }
 .desk-nav button.on { color: #fff; border-bottom-color: var(--accent); }
