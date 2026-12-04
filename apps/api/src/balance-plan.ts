@@ -468,9 +468,20 @@ export function planBalance(input: {
   const softOnly = inGrace;
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
+    // Встречными не берём VIP и пачку клана — иначе FOB уезжают «встречкой», сироты тянут обратно.
     const pool = on(side)
-      .filter((player) => movable(player, reason) && !atomic(player) && (reason !== "tag" || !player.tag))
-      .sort(sendOrder(side, join));
+      .filter((player) => (
+        movable(player, reason)
+        && !atomic(player)
+        && !player.vip
+        && !withFriend(player)
+        && (reason !== "tag" || !player.tag)
+      ))
+      .sort((left, right) => {
+        const byTag = (left.tag ? 1 : 0) - (right.tag ? 1 : 0);
+        if (byTag) return byTag;
+        return sendOrder(side, join)(left, right);
+      });
     if (pool.length < count) return null;
     return pool.slice(0, count);
   }
@@ -506,6 +517,8 @@ export function planBalance(input: {
       for (const player of group) apply(player, to, reason, detail);
       return true;
     }
+    // По людям своп бессмысленен: число на сторонах то же, только месим кланы (FOB туда-сюда).
+    if (reason === "count" && !backs) return false;
     const returning = backs ?? pickReturnees(to, group.length, reason, from);
     if (!returning || returning.length !== group.length || budget < group.length * 2) return false;
     for (const player of group) apply(player, to, reason, detail);

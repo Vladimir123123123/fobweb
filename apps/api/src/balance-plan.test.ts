@@ -679,4 +679,26 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves[0].steamId, noElo.steamId);
 }
 
+{
+  // Count не делает встречный своп и не выдёргивает пачку FOB «просто так».
+  const pack = fill(7, "lonestar", 1, { tag: "FOB", minutes: 3 });
+  const solo = person(20, { side: "valkyra", minutes: 2, elo: 1000, games: 5 });
+  const heavy = fill(20, "valkyra", 30, { minutes: 2 });
+  const rest = fill(12, "lonestar", 60, { minutes: 2 });
+  const result = plan([...pack, solo, ...heavy, ...rest], {
+    countGap: 1,
+    severeCount: 3,
+    freshMin: 5,
+    fieldLockMin: 14,
+    gearSafeMin: 5,
+    maxMovesPerPass: 4,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+  });
+  assert.equal(result.moves.some((move) => /встречн/i.test(move.detail) && move.reason === "count"), false);
+  assert.equal(result.moves.filter((move) => move.tag === "FOB" && move.reason === "count").length, 0);
+  assert.ok(result.moves.some((move) => move.reason === "count" && move.to === "lonestar"));
+}
+
 console.log("balance-plan: ok");
