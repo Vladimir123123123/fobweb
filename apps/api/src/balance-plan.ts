@@ -8,6 +8,7 @@
  * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
  * взамен более слабого с отстающей — людей ±countGap не ломаем.
  * Обмен по счёту уважает кулдаун (закуп) и не чаще 1 пары за проход, пока отрыв > scoreGap.
+ * С базы (мало минут в матче) — раньше; пару с одним тегом на стороне не рвём без крупного перепада людей.
  * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
  */
 
@@ -26,6 +27,8 @@ export type BalanceSettings = {
   scoreGap: number;
   /** Минут после старта матча без переводов — успевают загрузиться и закупиться. */
   startGraceMin: number;
+  /** До стольких минут в матче считаем «на базе» — таких двигаем раньше одетых. */
+  gearSafeMin: number;
   sustainSec: number;
   eloGap: number;
   newGraceMin: number;
@@ -50,6 +53,7 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   sideCap: 50,
   scoreGap: 20,
   startGraceMin: 5,
+  gearSafeMin: 6,
   sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
@@ -157,6 +161,7 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     sideCap: clampInt(body.sideCap, 8, 64, base.sideCap),
     scoreGap: clampInt(body.scoreGap, 5, 500, base.scoreGap),
     startGraceMin: clampInt(body.startGraceMin, 0, 30, base.startGraceMin),
+    gearSafeMin: clampInt(body.gearSafeMin, 0, 30, base.gearSafeMin),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
     eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
     newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
@@ -254,6 +259,14 @@ export function planBalance(input: {
     const size = tagSize(player.tag);
     return size >= 2 && size <= settings.smallTagMax;
   };
+  /** Сколько соклановцев с тем же тегом сейчас на его стороне (без него). */
+  const matesOnSide = (player: BalancePlayer) => {
+    if (!player.tag) return 0;
+    const side = placed.get(player.steamId) || player.side;
+    return on(side).filter((row) => row.tag === player.tag && row.steamId !== player.steamId).length;
+  };
+  const withFriend = (player: BalancePlayer) => matesOnSide(player) >= 1;
+  const atBase = (player: BalancePlayer) => player.minutes < settings.gearSafeMin;
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
     if (taken.has(player.steamId) || player.pending) return false;
@@ -266,6 +279,12 @@ export function planBalance(input: {
     if (player.cooled) {
       return reason === "count" && gaps.count >= settings.severeCount;
     }
+    // Играет с другом (тот же тег на стороне) — не рвём, кроме крупного перепада людей.
+    if ((reason === "count" || reason === "score" || reason === "elo") && withFriend(player)) {
+      if (!(reason === "count" && gaps.count >= settings.severeCount)) return false;
+    }
+    // Мелкий перепад людей — только «на базе», не одетых с поля.
+    if (reason === "count" && gaps.count < settings.severeCount && !atBase(player)) return false;
     if ((reason === "elo" || reason === "score") && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
     // Новичков матча для выравнивания людей всё же берём — у них обычно ещё нет закупа.
@@ -274,6 +293,18 @@ export function planBalance(input: {
     if (reason === "score" && lead > settings.scoreGap) return true;
     if (reason === "tag") return true;
     return false;
+  }
+
+  /** Сначала одиночки с базы, потом свежие, потом остальные. */
+  function preferBase(pool: BalancePlayer[]) {
+    if (!pool.length) return null;
+    const rank = (player: BalancePlayer) => (
+      (withFriend(player) ? 1000 : 0) + player.minutes
+    );
+    return [...pool].sort((left, right) => {
+      const byRank = rank(left) - rank(right);
+      return byRank || left.steamId.localeCompare(right.steamId);
+    })[0];
   }
 
   /** С неиграбельной стороны — на более слабую из двух; при ничьей чередуем, чтобы не забивать Lonestar. */
@@ -417,20 +448,9 @@ export function planBalance(input: {
         && group.every((player) => movable(player, "count"))
       ));
       if (chunk && moveGroup(chunk, light.key, "count", `${detail}, тег [${chunk[0].tag}] целиком`)) continue;
-      const byCountPref = (left: BalancePlayer, right: BalancePlayer) => {
-        const cool = Number(left.cooled) - Number(right.cooled);
-        if (cool) return cool;
-        // Свежих раньше: у них меньше шанс уже закупиться.
-        const age = left.minutes - right.minutes;
-        if (age) return age;
-        return sendOrder(heavy.key, light.key)(left, right);
-      };
-      const person = on(heavy.key)
-        .filter((player) => movable(player, "count") && !atomic(player))
-        .sort(byCountPref)[0]
-        || on(heavy.key)
-          .filter((player) => movable(player, "count"))
-          .sort(byCountPref)[0];
+      const pool = on(heavy.key).filter((player) => movable(player, "count") && !atomic(player));
+      const fallback = on(heavy.key).filter((player) => movable(player, "count"));
+      const person = preferBase(pool) || preferBase(fallback);
       if (!person || !moveGroup([person], light.key, "count", detail)) break;
     }
   } else if (needCount) {
@@ -454,15 +474,25 @@ export function planBalance(input: {
     // счёт от обменов не падает, и старый потолок ступеней навсегда глушил досчёт (71–34 после 9 пар).
     if (winning && losing && winning.key !== losing.key && on(losing.key).length < settings.sideCap) {
       if (countGapNow() <= settings.countGap + 1) {
-        const strong = on(winning.key)
-          .filter((player) => movable(player, "score") && !atomic(player))
-          .sort((left, right) => right.elo - left.elo || left.steamId.localeCompare(right.steamId))[0];
-        const weak = on(losing.key)
-          .filter((player) => movable(player, "score") && !atomic(player))
-          .sort((left, right) => left.elo - right.elo || left.steamId.localeCompare(right.steamId))[0];
-        if (strong && weak && strong.elo > weak.elo) {
-          const detail = `счёт ${winning.score} против ${losing.score}, опыт ${strong.elo} ↔ ${weak.elo}`;
-          if (!moveGroup([strong], losing.key, "score", detail, [weak]) && !waited) {
+        const minDelta = Math.max(40, Math.min(80, settings.eloGap));
+        const strongPool = on(winning.key).filter((player) => movable(player, "score") && !atomic(player));
+        const weakPool = on(losing.key).filter((player) => movable(player, "score") && !atomic(player));
+        // Не «пиво на пиво»: нужна заметная разница ELO; среди сильных раньше свежие с базы.
+        let best: { strong: BalancePlayer; weak: BalancePlayer; delta: number } | null = null;
+        for (const strong of strongPool) {
+          for (const weak of weakPool) {
+            const delta = strong.elo - weak.elo;
+            if (delta < minDelta) continue;
+            if (!best || delta > best.delta
+              || (delta === best.delta && (atBase(strong) && !atBase(best.strong)
+                || strong.minutes < best.strong.minutes))) {
+              best = { strong, weak, delta };
+            }
+          }
+        }
+        if (best) {
+          const detail = `счёт ${winning.score} против ${losing.score}, опыт ${best.strong.elo} ↔ ${best.weak.elo}`;
+          if (!moveGroup([best.strong], losing.key, "score", detail, [best.weak]) && !waited) {
             waited = `По очкам отрыв ${lead}, но обмен опытом сейчас не сходится.`;
           }
         } else if (!waited) {

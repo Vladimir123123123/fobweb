@@ -58,14 +58,41 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Для людей берём свежих — меньше шанс сжечь закуп.
+  // Для людей берём свежих с базы — меньше шанс сжечь закуп.
   const fresh = fill(18, "lonestar", 1, { minutes: 1 });
   const veterans = fill(2, "lonestar", 30, { minutes: 40 });
   const other = fill(14, "valkyra", 40);
-  const result = plan([...fresh, ...veterans, ...other], { countGap: 1, maxMovesPerPass: 2 });
+  const result = plan([...fresh, ...veterans, ...other], { countGap: 1, maxMovesPerPass: 2, gearSafeMin: 6 });
   assert.equal(result.moves.length, 2);
   assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
   assert.equal(result.moves.every((move) => fresh.some((player) => player.steamId === move.steamId)), true);
+}
+
+{
+  // Играет с другом (тот же тег) — при мелком перепаде не рвём.
+  const duo = [
+    person(1, { side: "lonestar", tag: "OPER", minutes: 20 }),
+    person(2, { side: "lonestar", tag: "OPER", minutes: 20 }),
+  ];
+  const solo = person(3, { side: "lonestar", minutes: 2 });
+  const rest = fill(18, "lonestar", 10, { minutes: 25 });
+  const other = fill(18, "valkyra", 40, { minutes: 20 });
+  const result = plan([...duo, solo, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    gearSafeMin: 6,
+    maxMovesPerPass: 1,
+  });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].steamId, solo.steamId);
+}
+
+{
+  // Мелкий перепад — одетых с поля не трогаем, только «на базе».
+  const field = fill(22, "lonestar", 1, { minutes: 25 });
+  const other = fill(20, "valkyra", 40, { minutes: 25 });
+  const result = plan([...field, ...other], { countGap: 1, severeCount: 5, gearSafeMin: 6, maxMovesPerPass: 4 });
+  assert.equal(result.moves.length, 0);
 }
 
 {
