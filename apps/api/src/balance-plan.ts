@@ -8,7 +8,9 @@
  * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
  * взамен более слабого с отстающей — людей ±countGap не ломаем.
  * Обмен по счёту уважает кулдаун (закуп) и не чаще 1 пары за проход, пока отрыв > scoreGap.
- * С базы (мало минут в матче) — раньше; пару с одним тегом на стороне не рвём без крупного перепада людей.
+ * С базы (мало минут в матче) — раньше.
+ * Людей: сначала без тега / чужие одиночки / мелкие теги целиком; пачку (друзья с одним тегом) рвём
+ * только если на переполненной стороне больше некого перевести.
  * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
  * waitDeath: живых с закупом не трогаем — перевод только после смерти (окно deadOk).
  */
@@ -305,10 +307,10 @@ export function planBalance(input: {
       if (reason === "tag") return true;
       return reason === "count" && gaps.count >= settings.severeCount;
     }
-    // Играет с другом (тот же тег на стороне) — не рвём, кроме крупного перепада людей.
-    if ((reason === "count" || reason === "score" || reason === "elo") && withFriend(player)) {
-      if (!(reason === "count" && gaps.count >= settings.severeCount)) return false;
-    }
+    // Пачку с одним тегом для score/elo не рвём. Для людей — можно, но только как последний приоритет
+    // (см. preferCountMove): сначала уходят без тега и чужие одиночки.
+    if ((reason === "score" || reason === "elo") && withFriend(player)) return false;
+    if (reason === "count" && withFriend(player) && gaps.count <= settings.countGap) return false;
     // Мелкий перепад людей — только «на базе», не одетых с поля.
     if (reason === "count" && gaps.count < settings.severeCount && !atBase(player)) return false;
     if ((reason === "elo" || reason === "score") && player.games <= 0) return false;
@@ -321,15 +323,33 @@ export function planBalance(input: {
     return false;
   }
 
-  /** Сначала одиночки с базы, потом свежие, потом остальные. */
-  function preferBase(pool: BalancePlayer[]) {
+  /**
+   * Кого увести с переполненной стороны: сначала без тега, потом чужие одиночки,
+   * пачку (mates ≥ 1) — только в самом конце; из пачек раньше мелкую.
+   */
+  function preferCountMove(pool: BalancePlayer[]) {
     if (!pool.length) return null;
-    const rank = (player: BalancePlayer) => (
-      (withFriend(player) ? 1000 : 0) + player.minutes
-    );
+    const rank = (player: BalancePlayer) => {
+      const mates = matesOnSide(player);
+      const size = tagSize(player.tag);
+      let band = 0;
+      if (!player.tag) band = 0;
+      else if (mates < 1) band = 1_000; // тег есть, но на стороне один
+      else band = 9_000 + mates * 100 + size; // рвём пачку последней
+      return band + player.minutes;
+    };
     return [...pool].sort((left, right) => {
       const byRank = rank(left) - rank(right);
       return byRank || left.steamId.localeCompare(right.steamId);
+    })[0];
+  }
+
+  /** Свежие с базы раньше (для score/elo возвратов). */
+  function preferBase(pool: BalancePlayer[]) {
+    if (!pool.length) return null;
+    return [...pool].sort((left, right) => {
+      const byMin = left.minutes - right.minutes;
+      return byMin || left.steamId.localeCompare(right.steamId);
     })[0];
   }
 
@@ -469,16 +489,23 @@ export function planBalance(input: {
       const light = emptiest();
       if (on(light.key).length >= settings.sideCap) break;
       const detail = `людей ${on(heavy.key).length} против ${on(light.key).length}`;
+      // 1) Мелкий тег целиком — держим вместе, не пилим по одному.
       const chunk = wholeSmallTags(heavy.key).find((group) => (
-        mass(heavy.key) - group.length > mass(light.key)
-        && group.length <= budget
+        group.length <= budget
         && on(light.key).length + group.length <= settings.sideCap
         && group.every((player) => movable(player, "count"))
+        // Перевод целиком не должен раздувать разрыв людей.
+        && spread([
+          on(heavy.key).length - group.length,
+          on(light.key).length + group.length,
+        ]) <= countGapNow()
       ));
       if (chunk && moveGroup(chunk, light.key, "count", `${detail}, тег [${chunk[0].tag}] целиком`)) continue;
-      const pool = on(heavy.key).filter((player) => movable(player, "count") && !atomic(player));
-      const fallback = on(heavy.key).filter((player) => movable(player, "count"));
-      const person = preferBase(pool) || preferBase(fallback);
+      // 2) Без тега / чужие одиночки. 3) Только если некого — рвём 1 из пачки (в т.ч. мелкий тег).
+      const ready = on(heavy.key).filter((player) => movable(player, "count") && !atomic(player));
+      const loners = ready.filter((player) => !withFriend(player));
+      const lastResort = on(heavy.key).filter((player) => movable(player, "count"));
+      const person = preferCountMove(loners) || preferCountMove(ready) || preferCountMove(lastResort);
       if (!person || !moveGroup([person], light.key, "count", detail)) break;
     }
   } else if (needCount) {

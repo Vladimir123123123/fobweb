@@ -524,4 +524,42 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(moved?.reason, "tag");
 }
 
+{
+  // При count сначала без тега / чужие, пачку FOB не рвём пока есть одиночки.
+  const pack = fill(6, "lonestar", 1, { tag: "FOB", minutes: 20 });
+  const soloTag = person(20, { side: "lonestar", tag: "NOR", minutes: 20 });
+  const noTag = person(21, { side: "lonestar", minutes: 3 });
+  const rest = fill(14, "lonestar", 30, { minutes: 25 });
+  const other = fill(18, "valkyra", 50, { minutes: 20 });
+  const result = plan([...pack, soloTag, noTag, ...rest, ...other], {
+    countGap: 1,
+    severeCount: 5,
+    gearSafeMin: 6,
+    maxMovesPerPass: 2,
+  });
+  assert.ok(result.moves.length >= 1);
+  assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
+  assert.equal(result.moves.some((move) => move.tag === "FOB"), false);
+  assert.equal(result.moves[0].steamId, noTag.steamId);
+}
+
+{
+  // Некого кроме пачки — рвём людей из тега ради баланса (иначе 8 vs 4 залипает).
+  const pack = fill(8, "lonestar", 1, { tag: "FOB", minutes: 2 });
+  const other = fill(4, "valkyra", 20, { minutes: 2 });
+  const result = plan([...pack, ...other], {
+    countGap: 1,
+    severeCount: 3,
+    gearSafeMin: 6,
+    maxMovesPerPass: 4,
+    minPlayers: 4,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+  });
+  const peeled = result.moves.filter((move) => move.reason === "count" && move.tag === "FOB");
+  assert.ok(peeled.length >= 1, "should peel FOB for count");
+  assert.equal(peeled.every((move) => move.to === "valkyra"), true);
+}
+
 console.log("balance-plan: ok");
