@@ -323,6 +323,28 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
+  // Сирота тега: 5 FOB на Valkyra, 1 на Lonestar → тянем к своим.
+  const pack = fill(5, "valkyra", 1, { tag: "FOB", elo: 1100 });
+  const orphan = person(20, { side: "lonestar", tag: "FOB", elo: 1050 });
+  const rest = [...fill(10, "lonestar", 30), ...fill(10, "valkyra", 50)];
+  const result = plan([...pack, orphan, ...rest], { maxMovesPerPass: 4, tagSlack: 3, eloGap: 9999 });
+  const jabba = result.moves.find((move) => move.steamId === orphan.steamId);
+  assert.ok(jabba);
+  assert.equal(jabba?.reason, "tag");
+  assert.equal(jabba?.to, "valkyra");
+  assert.match(jabba?.detail || "", /сирот|своим/);
+}
+
+{
+  // Ровный сплит тега 4/4 — сиротой не считаем.
+  const left = fill(4, "lonestar", 1, { tag: "FOB" });
+  const right = fill(4, "valkyra", 20, { tag: "FOB" });
+  const rest = [...fill(8, "lonestar", 40), ...fill(8, "valkyra", 60)];
+  const result = plan([...left, ...right, ...rest], { maxMovesPerPass: 4, tagSlack: 20, eloGap: 9999 });
+  assert.equal(result.moves.filter((move) => move.reason === "tag" && move.detail.includes("сирот")).length, 0);
+}
+
+{
   // Первые минуты матча — никого не трогаем, даже с Manticore.
   const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
   const exile = fill(3, "manticore", 40);

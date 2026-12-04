@@ -1,6 +1,7 @@
 /** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
  *
- * Теги: если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги,
+ * Теги: сироты (1–2 человека тега против большинства) сначала тянем к своим.
+ * Дальше: если на одной стороне сидит крупный тег, на другую уходят целые мелкие теги,
  * но только пока на исходной стороне тегов всё ещё больше. Когда мелких не хватает,
  * крупный делится, пока массы не сойдутся. Если чужая сторона уже набрала ту же массу, никого не трогаем.
  * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
@@ -474,6 +475,38 @@ export function planBalance(input: {
     }
   } else if (needScore && !waited && !moves.length) {
     waited = `По очкам отрыв ${lead}, ждём слот на обмен опытом.`;
+  }
+
+  // Сироты тега: большинство на одной стороне, 1–2 на другой → к своим (как Jabba один против пачки FOB).
+  if (budget > 0) {
+    const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
+    for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
+      if (budget < 1) break;
+      const bySide = sides.map((side) => ({
+        key: side.key,
+        people: on(side.key).filter((player) => player.tag === tag),
+      })).sort((left, right) => right.people.length - left.people.length || left.key.localeCompare(right.key));
+      const home = bySide[0];
+      const away = bySide[bySide.length - 1];
+      if (!home || !away || home.key === away.key) continue;
+      const majority = home.people.length;
+      const orphans = away.people.length;
+      if (majority < 3 || orphans < 1 || orphans > 2 || majority < orphans * 2) continue;
+      if (on(home.key).length >= settings.sideCap) continue;
+      const stray = away.people
+        .filter((player) => movable(player, "tag"))
+        .sort((left, right) => left.steamId.localeCompare(right.steamId));
+      for (const person of stray) {
+        if (budget < 1 || on(home.key).length >= settings.sideCap) break;
+        if (placed.get(person.steamId) !== away.key) continue;
+        moveGroup(
+          [person],
+          home.key,
+          "tag",
+          `тег [${tag}] ${orphans} сирот против ${majority}, тянем к своим`,
+        );
+      }
+    }
   }
 
   const tagReady = gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
