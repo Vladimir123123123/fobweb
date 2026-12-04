@@ -320,6 +320,8 @@ export async function activeClanSlotHolders() {
     );
     const now = Date.now();
     for (const card of VIP_ROSTER) {
+      // Только клановый VIP из списка — личный VIP с [TAG] в нике роль клана не получает.
+      if (card.kind !== "clanvip") continue;
       const tag = tagFromVipName(card.name);
       if (!tag) continue;
       const until = endOfUtcDay(card.until);
