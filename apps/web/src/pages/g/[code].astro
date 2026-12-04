@@ -250,8 +250,8 @@ export function getStaticPaths() {
             <label class="check"><input type="checkbox" name="balance-side" value="manticore"> Manticore</label>
           </fieldset>
           <div class="balance-grid" id="balance-fields"></div>
-          <label>Личное сообщение<input id="balance-whisper" maxlength="180"></label>
-          <p class="note">В тексте можно оставить {team} — сторона, и {reason} — почему перевели.</p>
+          <label>Личное сообщение (запасное)<input id="balance-whisper" maxlength="180"></label>
+          <p class="note">При переводе всегда уходит фиксированное предупреждение про возврат и кик. Поле выше — запасной шаблон в настройках.</p>
           <div class="row">
             <button class="btn" type="submit">Сохранить</button>
             <button class="btn ghost" id="balance-refresh" type="button">Обновить состав</button>
@@ -709,7 +709,7 @@ export function getStaticPaths() {
       ["skipLead", "Пауза при отрыве счёта", "0 — не смотреть на счёт. Иначе при таком отрыве никого не трогаем."],
       ["nearCap", "Очков до конца матча", "0 — не смотреть. Иначе у потолка счёта баланс замолкает."],
     ];
-    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", score: "очки", side: "сторона", blocked: "стоп" };
+    const reasonName: Record<string, string> = { count: "люди", tag: "тег", elo: "ELO", score: "очки", side: "сторона", return: "возврат", kick: "кик", blocked: "стоп" };
     const balanceWhen = (value: string) => {
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return "";

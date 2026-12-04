@@ -61,12 +61,69 @@ const blockedLogged = new Set<string>();
 let watchMatch = "";
 let watchSession = "";
 let view: LiveView | null = null;
-let lastPlan: { at: number; scene: Scene; moves: BalanceMove[] } | null = null;
-let offered: { scene: Scene; moves: BalanceMove[] } | null = null;
+type KickJob = { steamId: string; name: string; message: string };
+type PlanJob = { at: number; scene: Scene; moves: BalanceMove[]; kicks: KickJob[] };
+let lastPlan: PlanJob | null = null;
+let offered: PlanJob | null = null;
 const handedUntil = new Map<string, number>();
 let busy = false;
 let routes: string[] | null = null;
 let routesAt = 0;
+
+/** Кого АБ уже перевёл: обязаны остаться на stay. 1 возврат → обратно, 2 → кик. */
+type SidePin = { stay: string; stayName: string; strikes: number; name: string };
+const sidePins = new Map<string, SidePin>();
+
+const NOTICE_MOVE = "FOB: переведены на {team} ради баланса. Назад нельзя — 1× вернём, 2× кик.";
+const NOTICE_BOUNCE = "FOB: возврат после баланса. Снова на {team}. Ещё раз — кик с сервера.";
+const NOTICE_KICK = "FOB баланс: повторный возврат на старую сторону";
+
+function pinAfterMove(move: BalanceMove) {
+  if (move.reason === "return") {
+    sidePins.set(move.steamId, {
+      stay: move.to,
+      stayName: move.toName,
+      strikes: 1,
+      name: move.name,
+    });
+    return;
+  }
+  sidePins.set(move.steamId, {
+    stay: move.to,
+    stayName: move.toName,
+    strikes: 0,
+    name: move.name,
+  });
+}
+
+function collectReturns(scene: Scene): { moves: BalanceMove[]; kicks: KickJob[] } {
+  const moves: BalanceMove[] = [];
+  const kicks: KickJob[] = [];
+  const nameOf = (key: string) => scene.sides.find((side) => side.key === key)?.name || key;
+  for (const [steamId, pin] of sidePins) {
+    const player = scene.players.find((row) => row.steamId === steamId);
+    if (!player) continue;
+    if (player.side === pin.stay) continue;
+    // White / слот выбора тоже считаем уходом с назначенной стороны.
+    if (pin.strikes >= 1) {
+      kicks.push({ steamId, name: player.name, message: NOTICE_KICK });
+      continue;
+    }
+    moves.push({
+      steamId,
+      name: player.name,
+      tag: player.tag,
+      from: player.side,
+      to: pin.stay,
+      fromName: nameOf(player.side) || player.side || "вне сторон",
+      toName: pin.stayName || nameOf(pin.stay),
+      reason: "return",
+      detail: "возврат после перевода баланса — обратно",
+      elo: player.elo,
+    });
+  }
+  return { moves, kicks };
+}
 
 /** Смена карты / обнуление счёта по RCON — новый «сеанс» АБ, даже если Nightwatch ещё держит старый match_id. */
 let abSession: { map: string; startedAt: number; lastMaxScore: number; key: string } | null = null;
@@ -473,8 +530,9 @@ async function writeLog(scene: Scene, move: BalanceMove, ok: boolean) {
   `;
 }
 
-function whisper(settings: BalanceSettings, move: BalanceMove) {
-  return settings.whisper
+function whisper(_settings: BalanceSettings, move: BalanceMove) {
+  const template = move.reason === "return" ? NOTICE_BOUNCE : NOTICE_MOVE;
+  return template
     .replaceAll("{team}", move.toName)
     .replaceAll("{reason}", reasonText(move.reason))
     .replace(/\s+/g, " ")
@@ -494,9 +552,23 @@ async function applyMove(scene: Scene, move: BalanceMove) {
     return false;
   }
   await writeLog(scene, move, true);
+  pinAfterMove(move);
   const text = whisper(scene.settings, move);
   if (text) await rcon("POST", `/v1/players/${move.steamId}/message`, { message: text }).catch(() => undefined);
   return true;
+}
+
+async function applyKick(scene: Scene, job: KickJob) {
+  const sent = await rcon("POST", `/v1/players/${job.steamId}/kick`, { reason: job.message.slice(0, 120) });
+  sidePins.delete(job.steamId);
+  await sql`
+    INSERT INTO balance_log (match_id, map_name, steam_id, persona, reason, detail, ok)
+    VALUES (
+      ${scene.matchId}, ${scene.map}, ${job.steamId}, ${job.name},
+      'kick', ${job.message.slice(0, 240)}, ${sent.ok ? 1 : 0}
+    )
+  `;
+  return sent.ok;
 }
 
 function emptyView(settings: BalanceSettings, canMoveNote: string, note: string): LiveView {
@@ -538,6 +610,7 @@ async function run(act: boolean) {
     since.elo = 0;
     since.score = 0;
     blockedLogged.clear();
+    sidePins.clear();
   }
   const gaps = balanceGaps(scene.sides, scene.players, settings);
   const held = {
@@ -546,20 +619,32 @@ async function run(act: boolean) {
     elo: Math.round(heldSeconds(gaps.elo >= settings.eloGap, "elo")),
     score: Math.round(heldSeconds(gaps.score > settings.scoreGap, "score")),
   };
+  const returns = collectReturns(scene);
+  const locked = new Set([
+    ...returns.moves.map((move) => move.steamId),
+    ...returns.kicks.map((job) => job.steamId),
+  ]);
   const planned = planBalance({
     settings,
     sides: scene.sides,
-    players: scene.players,
+    players: scene.players.map((player) => (
+      locked.has(player.steamId) ? { ...player, pending: true } : player
+    )),
     scoreCap: scene.scoreCap,
     movesThisMatch: scene.movesThisMatch,
     scoreMovesThisMatch: scene.scoreMovesThisMatch,
     matchAgeMin: scene.matchAgeMin,
     held,
   });
+  const moves = [...returns.moves, ...planned.moves];
   const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";
-  lastPlan = { at: Date.now(), scene, moves: planned.moves };
-  view = paint(scene, `${prefix}${planned.note}`.trim(), planned.moves, held);
-  if (!act || !settings.enabled || !planned.moves.length || scene.executor === "bot") return "";
+  const noteBits = [planned.note];
+  if (returns.moves.length) noteBits.unshift(`возврат ${returns.moves.length}`);
+  if (returns.kicks.length) noteBits.unshift(`кик ${returns.kicks.length}`);
+  lastPlan = { at: Date.now(), scene, moves, kicks: returns.kicks };
+  view = paint(scene, `${prefix}${noteBits.filter(Boolean).join(" · ")}`.trim(), moves, held);
+  if (!act || !settings.enabled || scene.executor === "bot") return "";
+  if (!moves.length && !returns.kicks.length) return "";
   if (!scene.canMove) {
     if (scene.matchId && !blockedLogged.has(scene.matchId)) {
       blockedLogged.add(scene.matchId);
@@ -571,7 +656,10 @@ async function run(act: boolean) {
     return "";
   }
   let done = 0;
-  for (const move of planned.moves) {
+  for (const job of returns.kicks) {
+    if (await applyKick(scene, job)) done += 1;
+  }
+  for (const move of moves) {
     const ok = await applyMove(scene, move);
     if (!ok) break;
     done += 1;
@@ -600,22 +688,32 @@ export async function balanceTick() {
   return refresh(true);
 }
 
-/** Бот забирает переводы, когда у сайта нет своего доступа к серверу. */
+/** Бот забирает переводы/кики, когда у сайта нет своего доступа к серверу. */
 export async function balanceOffer() {
   if (config.rconHost && config.rconPassword) return [];
   await refresh(false);
   const plan = lastPlan;
   if (!plan || Date.now() - plan.at > 20_000) return [];
-  if (plan.scene.executor !== "bot" || !plan.scene.settings.enabled || !plan.moves.length) return [];
+  if (plan.scene.executor !== "bot" || !plan.scene.settings.enabled) return [];
+  if (!plan.moves.length && !plan.kicks.length) return [];
   offered = plan;
-  lastPlan = { ...plan, moves: [] };
+  lastPlan = { ...plan, moves: [], kicks: [] };
   const until = Date.now() + 90_000;
   for (const move of plan.moves) handedUntil.set(move.steamId, until);
-  return plan.moves.map((move) => ({
-    steamId: move.steamId,
-    faction: move.toName,
-    message: whisper(plan.scene.settings, move),
-  }));
+  for (const job of plan.kicks) handedUntil.set(job.steamId, until);
+  return [
+    ...plan.kicks.map((job) => ({
+      steamId: job.steamId,
+      kick: true as const,
+      message: job.message,
+    })),
+    ...plan.moves.map((move) => ({
+      steamId: move.steamId,
+      faction: move.toName,
+      kick: false as const,
+      message: whisper(plan.scene.settings, move),
+    })),
+  ];
 }
 
 export async function balanceDone(rows: Array<{ steamId: string; ok: boolean }>) {
@@ -623,10 +721,23 @@ export async function balanceDone(rows: Array<{ steamId: string; ok: boolean }>)
   offered = null;
   if (!job) return;
   const byId = new Map(rows.map((row) => [row.steamId, row.ok]));
+  for (const kick of job.kicks) {
+    if (!byId.has(kick.steamId)) continue;
+    const ok = byId.get(kick.steamId) === true;
+    if (ok) sidePins.delete(kick.steamId);
+    await sql`
+      INSERT INTO balance_log (match_id, map_name, steam_id, persona, reason, detail, ok)
+      VALUES (
+        ${job.scene.matchId}, ${job.scene.map}, ${kick.steamId}, ${kick.name},
+        'kick', ${kick.message.slice(0, 240)}, ${ok ? 1 : 0}
+      )
+    `;
+  }
   for (const move of job.moves) {
     if (!byId.has(move.steamId)) continue;
     const ok = byId.get(move.steamId) === true;
     if (!ok) failedUntil.set(move.steamId, Date.now() + 2 * 60_000);
+    else pinAfterMove(move);
     await writeLog(job.scene, move, ok);
   }
 }

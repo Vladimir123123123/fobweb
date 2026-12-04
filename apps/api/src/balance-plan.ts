@@ -74,7 +74,7 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   severeElo: 150,
   skipLead: 0,
   nearCap: 40,
-  whisper: "Вас перевели на {team}: {reason}",
+  whisper: "FOB: переведены на {team} ради баланса. Назад нельзя — 1× вернём, 2× кик.",
 };
 
 export const PLAYABLE_OPTIONS: Array<{ key: PlayableSide; name: string }> = [
@@ -100,7 +100,7 @@ export type BalancePlayer = {
   pending?: boolean;
 };
 
-export type BalanceReason = "count" | "tag" | "elo" | "side" | "score";
+export type BalanceReason = "count" | "tag" | "elo" | "side" | "score" | "return";
 
 export type BalanceMove = {
   steamId: string;
@@ -129,6 +129,7 @@ const REASON_TEXT: Record<BalanceReason, string> = {
   elo: "средний рейтинг сторон разошёлся",
   side: "сторона неиграбельна в этом матче",
   score: "по очкам матча сторона ушла в отрыв",
+  return: "возврат после перевода баланса",
 };
 
 export function reasonText(reason: BalanceReason) {
