@@ -14,7 +14,10 @@ export type BalanceSettings = {
   /** Ровно две играбельные стороны. Пусто — автовыбор как раньше. */
   playable: PlayableSide[];
   minPlayers: number;
+  /** Допустимый перепад людей между играбельными сторонами (±). */
   countGap: number;
+  /** Потолок людей на одной играбельной стороне. */
+  sideCap: number;
   sustainSec: number;
   eloGap: number;
   newGraceMin: number;
@@ -35,17 +38,18 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   enabled: false,
   playable: [],
   minPlayers: 20,
-  countGap: 3,
-  sustainSec: 60,
+  countGap: 1,
+  sideCap: 50,
+  sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
-  cooldownMin: 30,
-  maxMovesPerPass: 4,
-  maxMovesPerMatch: 12,
+  cooldownMin: 15,
+  maxMovesPerPass: 10,
+  maxMovesPerMatch: 80,
   tagSplitAt: 8,
   smallTagMax: 6,
   tagSlack: 3,
-  severeCount: 8,
+  severeCount: 3,
   severeElo: 150,
   skipLead: 0,
   nearCap: 40,
@@ -138,13 +142,14 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     enabled: body.enabled === true,
     playable: normalizePlayable(body.playable),
     minPlayers: clampInt(body.minPlayers, 0, 120, base.minPlayers),
-    countGap: clampInt(body.countGap, 1, 40, base.countGap),
+    countGap: clampInt(body.countGap, 0, 40, base.countGap),
+    sideCap: clampInt(body.sideCap, 8, 64, base.sideCap),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
     eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
     newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
     cooldownMin: clampInt(body.cooldownMin, 0, 180, base.cooldownMin),
-    maxMovesPerPass: clampInt(body.maxMovesPerPass, 1, 12, base.maxMovesPerPass),
-    maxMovesPerMatch: clampInt(body.maxMovesPerMatch, 1, 40, base.maxMovesPerMatch),
+    maxMovesPerPass: clampInt(body.maxMovesPerPass, 1, 30, base.maxMovesPerPass),
+    maxMovesPerMatch: clampInt(body.maxMovesPerMatch, 1, 200, base.maxMovesPerMatch),
     tagSplitAt,
     smallTagMax,
     tagSlack: clampInt(body.tagSlack, 0, 20, base.tagSlack),
@@ -226,16 +231,17 @@ export function planBalance(input: {
     if (taken.has(player.steamId) || player.pending) return false;
     // С неиграбельной стороны «пауза игрока» не действует: иначе после ручного возврата в зелёных застревают.
     if (reason === "side") return true;
+    // Выравнивание по людям важнее кулдауна/новичков, иначе перепад 24/20 зависает.
+    if (reason === "count" && gaps.count > settings.countGap) return true;
     if (player.cooled) return false;
     if (reason === "elo" && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
-    if (reason === "count" && gaps.count >= settings.severeCount) return true;
     if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
     if (reason === "tag") return true;
     return false;
   }
 
-  /** С неиграбельной стороны — на более слабую из двух, чтобы перевес оставался ≤ 1. */
+  /** С неиграбельной стороны — на более слабую из двух; при ничьей чередуем, чтобы не забивать Lonestar. */
   function pickPlayableHome() {
     const ranked = [...sides].sort((left, right) => {
       const byCount = on(left.key).length - on(right.key).length;
@@ -244,11 +250,16 @@ export function planBalance(input: {
     const light = ranked[0];
     const heavy = ranked[1] || ranked[0];
     if (!light) return null;
-    const afterLight = on(light.key).length + 1;
-    const heavyCount = on(heavy.key).length;
-    if (Math.abs(afterLight - heavyCount) <= 1) return light;
-    if (on(heavy.key).length < on(light.key).length) return heavy;
-    return light;
+    if (on(light.key).length >= settings.sideCap) {
+      if (heavy && on(heavy.key).length < settings.sideCap) return heavy;
+      return null;
+    }
+    if (!heavy || on(light.key).length < on(heavy.key).length) return light;
+    const toLight = moves.filter((move) => move.reason === "side" && move.to === light.key).length;
+    const toHeavy = moves.filter((move) => move.reason === "side" && move.to === heavy.key).length;
+    if (toLight <= toHeavy && on(light.key).length < settings.sideCap) return light;
+    if (on(heavy.key).length < settings.sideCap) return heavy;
+    return on(light.key).length < settings.sideCap ? light : null;
   }
 
   function sendOrder(from: string, to: string) {
@@ -293,10 +304,15 @@ export function planBalance(input: {
       : "Матч близок к концу, людей не трогаем.");
   }
   const usedExile = moves.length;
-  budget = Math.min(Math.max(0, settings.maxMovesPerPass - usedExile), Math.max(0, room));
-  if (budget <= 0) {
-    if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
-    return empty("Лимит переводов на этот матч исчерпан.");
+  const needCount = gaps.count > settings.countGap;
+  // Выравнивание ±N по людям тоже не режется матчевым лимитом — иначе 24 vs 20 зависает после 12 переводов.
+  budget = Math.max(0, settings.maxMovesPerPass - usedExile);
+  if (!needCount) {
+    budget = Math.min(budget, Math.max(0, room));
+    if (budget <= 0) {
+      if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
+      return empty("Лимит переводов на этот матч исчерпан.");
+    }
   }
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
@@ -324,6 +340,7 @@ export function planBalance(input: {
   function moveGroup(group: BalancePlayer[], to: string, reason: BalanceReason, detail: string, backs?: BalancePlayer[]) {
     const from = placed.get(group[0].steamId) || group[0].side;
     if (from === to) return false;
+    if (on(to).length + group.length > settings.sideCap) return false;
     const oldGap = countGapNow();
     const nextCounts = sides.map((side) => {
       let count = on(side.key).length;
@@ -351,24 +368,41 @@ export function planBalance(input: {
   const massGap = () => mass(tagHeavy().key) - mass(tagLight().key);
 
   let waited = "";
-  if (gaps.count >= settings.countGap && input.held.count >= settings.sustainSec) {
-    while (budget > 0 && countGapNow() >= settings.countGap) {
+  const countReady = needCount && (gaps.count >= settings.severeCount || input.held.count >= settings.sustainSec || settings.sustainSec <= 0);
+  if (countReady) {
+    while (budget > 0 && countGapNow() > settings.countGap) {
       const heavy = fullest();
       const light = emptiest();
+      if (on(light.key).length >= settings.sideCap) break;
       const detail = `людей ${on(heavy.key).length} против ${on(light.key).length}`;
       const chunk = wholeSmallTags(heavy.key).find((group) => (
         mass(heavy.key) - group.length > mass(light.key)
         && group.length <= budget
+        && on(light.key).length + group.length <= settings.sideCap
         && group.every((player) => movable(player, "count"))
       ));
       if (chunk && moveGroup(chunk, light.key, "count", `${detail}, тег [${chunk[0].tag}] целиком`)) continue;
+      const byCountPref = (left: BalancePlayer, right: BalancePlayer) => {
+        const cool = Number(left.cooled) - Number(right.cooled);
+        if (cool) return cool;
+        const age = right.minutes - left.minutes;
+        if (age) return age;
+        return sendOrder(heavy.key, light.key)(left, right);
+      };
       const person = on(heavy.key)
         .filter((player) => movable(player, "count") && !atomic(player))
-        .sort(sendOrder(heavy.key, light.key))[0];
+        .sort(byCountPref)[0]
+        || on(heavy.key)
+          .filter((player) => movable(player, "count"))
+          .sort(byCountPref)[0];
       if (!person || !moveGroup([person], light.key, "count", detail)) break;
     }
-  } else if (gaps.count >= settings.countGap) {
+  } else if (needCount) {
     waited = `По людям разрыв ${gaps.count}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.count))} с.`;
+  }
+
+  if (!needCount || !countReady) {
+    budget = Math.min(budget, Math.max(0, room - Math.max(0, moves.length - usedExile)));
   }
 
   const tagReady = gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
@@ -440,7 +474,7 @@ export function planBalance(input: {
 
   if (moves.length) return { moves, note: `К переводу ${moves.length}.`, gaps };
   if (waited) return empty(waited);
-  if (gaps.count >= settings.countGap || gaps.tag > settings.tagSlack || gaps.elo >= settings.eloGap) {
+  if (gaps.count > settings.countGap || gaps.tag > settings.tagSlack || gaps.elo >= settings.eloGap) {
     return empty("Разрыв есть, но переводить некого без реальной причины: новички матча, недавний перевод или мелкий тег нельзя делить.");
   }
   return empty("Стороны в допусках.");

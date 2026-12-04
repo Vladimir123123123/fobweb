@@ -60,27 +60,36 @@ assert.equal(tagFromName("Волк"), "");
   const fresh = fill(18, "lonestar", 1, { minutes: 1 });
   const veterans = fill(2, "lonestar", 30, { minutes: 40 });
   const other = fill(14, "valkyra", 40);
-  const result = plan([...fresh, ...veterans, ...other], { countGap: 3, severeCount: 8, maxMovesPerPass: 2 });
+  const result = plan([...fresh, ...veterans, ...other], { countGap: 1, maxMovesPerPass: 2 });
   assert.deepEqual(result.moves.map((move) => move.steamId), veterans.map((player) => player.steamId));
   assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
 }
 
 {
+  // 24 vs 20 при countGap=1 → уводим до ±1 (22/22), даже если все новички.
   const fresh = fill(24, "lonestar", 1, { minutes: 1 });
   const other = fill(20, "valkyra", 40);
-  const result = plan([...fresh, ...other], { countGap: 3, severeCount: 8 });
-  assert.equal(result.moves.length, 0);
-  assert.match(result.note, /новичк/);
+  const result = plan([...fresh, ...other], { countGap: 1, maxMovesPerPass: 10 });
+  assert.equal(result.moves.length, 2);
+  assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "valkyra"), true);
 }
 
 {
-  const cooled = person(1, { side: "lonestar", cooled: true });
-  const ready = person(2, { side: "lonestar" });
+  const cooled = person(1, { side: "lonestar", cooled: true, minutes: 40 });
+  const ready = person(2, { side: "lonestar", minutes: 40 });
   const other = fill(18, "valkyra", 10);
   const rest = fill(20, "lonestar", 40);
-  const result = plan([cooled, ready, ...rest, ...other], { maxMovesPerPass: 1, countGap: 3 });
+  const result = plan([cooled, ready, ...rest, ...other], { maxMovesPerPass: 1, countGap: 1 });
   assert.equal(result.moves.length, 1);
   assert.equal(result.moves[0].steamId, ready.steamId);
+}
+
+{
+  // Лимит матча не мешает выровнять людей до ±1.
+  const stacked = [...fill(24, "lonestar", 1), ...fill(20, "valkyra", 40)];
+  const result = plan(stacked, { countGap: 1, maxMovesPerPass: 10, maxMovesPerMatch: 12 }, { movesThisMatch: 12 });
+  assert.equal(result.moves.length, 2);
+  assert.equal(result.moves.every((move) => move.reason === "count"), true);
 }
 
 {
@@ -158,14 +167,16 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
+  // Лимит матча больше не стопорит выравнивание по людям.
   const stacked = [...fill(20, "lonestar", 1), ...fill(10, "valkyra", 30)];
-  const result = plan(stacked, { maxMovesPerMatch: 2 }, { movesThisMatch: 2 });
-  assert.match(result.note, /Лимит/);
+  const result = plan(stacked, { countGap: 1, maxMovesPerPass: 10, maxMovesPerMatch: 2 }, { movesThisMatch: 2 });
+  assert.ok(result.moves.length >= 4);
+  assert.equal(result.moves.every((move) => move.reason === "count"), true);
 }
 
 {
   const stacked = [...fill(20, "lonestar", 1), ...fill(10, "valkyra", 30)];
-  const result = plan(stacked, { sustainSec: 60, countGap: 3 }, { held: quiet });
+  const result = plan(stacked, { sustainSec: 60, countGap: 3, severeCount: 50 }, { held: quiet });
   assert.equal(result.moves.length, 0);
   assert.match(result.note, /ждём/);
 }
@@ -185,7 +196,8 @@ assert.equal(tagFromName("Волк"), "");
 {
   const home = [...fill(8, "lonestar", 1), ...fill(5, "valkyra", 20)];
   const exile = [person(40, { side: "manticore" })];
-  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
+  // countGap большой — проверяем только изгнание на более пустую сторону.
+  const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4, countGap: 10 });
   assert.equal(result.moves.length, 1);
   assert.equal(result.moves[0].to, "valkyra");
   assert.equal(result.moves[0].reason, "side");
@@ -223,6 +235,17 @@ assert.equal(tagFromName("Волк"), "");
   const result = plan([...home, ...exile], { maxMovesPerPass: 4, maxMovesPerMatch: 12, minPlayers: 4 }, { movesThisMatch: 12 });
   assert.equal(result.moves.length, 3);
   assert.equal(result.moves.every((move) => move.reason === "side"), true);
+}
+
+{
+  // При ничьей изгнание чередует стороны, а не забивает Lonestar.
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = fill(4, "manticore", 40);
+  const result = plan([...home, ...exile], { maxMovesPerPass: 4, minPlayers: 4 });
+  const toLs = result.moves.filter((move) => move.to === "lonestar").length;
+  const toVk = result.moves.filter((move) => move.to === "valkyra").length;
+  assert.equal(result.moves.length, 4);
+  assert.equal(Math.abs(toLs - toVk) <= 1, true);
 }
 
 console.log("balance-plan: ok");

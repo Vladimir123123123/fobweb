@@ -433,7 +433,7 @@ async function run(act: boolean) {
   }
   const gaps = balanceGaps(scene.sides, scene.players, settings);
   const held = {
-    count: Math.round(heldSeconds(gaps.count >= settings.countGap, "count")),
+    count: Math.round(heldSeconds(gaps.count > settings.countGap, "count")),
     tag: Math.round(heldSeconds(gaps.tag > settings.tagSlack, "tag")),
     elo: Math.round(heldSeconds(gaps.elo >= settings.eloGap, "elo")),
   };
