@@ -21,12 +21,14 @@ import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivit
 import { clearDiscordLink, confirmDiscordLink, denyDiscordLink, discordLinkState, failDiscordLink, markDiscordDm, pendingDiscordLinks, startDiscordLink } from "./discord-link.js";
 import { adminShop, buyProduct, creditStatRefresh, ensureShop, finishGrant, insertProduct, pendingGrants, productInput, publicShop, removeProduct, saveProduct, saveSettings, settingsInput, shopVipBuyers } from "./shop.js";
 import {
+  activeClanSlotHolders,
   addMember,
   adminGrantSlots,
   assignClanSlot,
   buyClanSlot,
   clanView,
   depositClanPoints,
+  enqueueSquadNickBackfill,
   finishNickJob,
   pendingNickJobs,
   queueDiscordNick,
@@ -2863,6 +2865,16 @@ app.post("/api/bot/nick-jobs/ack", async (request, reply) => {
   const id = Number(asObject(request.body)?.id);
   if (!Number.isInteger(id) || id < 1 || !(await finishNickJob(id))) return notFound(reply);
   return { ok: true };
+});
+
+app.post("/api/bot/nick-jobs/backfill", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  return { ok: true, ...(await enqueueSquadNickBackfill()) };
+});
+
+app.get("/api/bot/clan-slots", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  return { holders: await activeClanSlotHolders() };
 });
 
 app.get("/api/bot/shop-grants", async (request, reply) => {

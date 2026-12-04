@@ -212,7 +212,7 @@ export async function memberHasStats(steamId: string, db: Sql = sql) {
 
 /** Очередь для бота: Discord-ник [TAG] ник (имя). Без discord_id — пропускаем. */
 export async function queueDiscordNick(steamId: string, tag: string) {
-  if (!/^\d{17}$/.test(steamId)) return;
+  if (!/^\d{17}$/.test(steamId)) return false;
   const cleanTag = String(tag || "")
     .trim()
     .toUpperCase()
@@ -222,14 +222,63 @@ export async function queueDiscordNick(steamId: string, tag: string) {
     SELECT discord_id, persona, discord_name FROM users WHERE steam_id = ${steamId} LIMIT 1
   `;
   const discordId = String(rows[0]?.discord_id || "");
-  if (!/^\d{5,32}$/.test(discordId)) return;
+  if (!/^\d{5,32}$/.test(discordId)) return false;
   const persona = String(rows[0]?.persona || rows[0]?.discord_name || "")
     .trim()
     .slice(0, 80);
+  const pending = await sql`
+    SELECT id FROM nick_jobs
+    WHERE discord_id = ${discordId} AND steam_id = ${steamId} AND tag = ${cleanTag} AND status = 'pending'
+    LIMIT 1
+  `;
+  if (pending.length) return false;
   await sql`
     INSERT INTO nick_jobs (discord_id, steam_id, tag, persona, status)
     VALUES (${discordId}, ${steamId}, ${cleanTag}, ${persona}, ${"pending"})
   `;
+  return true;
+}
+
+/** Разовая/ручная очередь: все участники одобренных сквадов с привязкой Discord. */
+export async function enqueueSquadNickBackfill() {
+  const rows = await sql<Array<{ steam_id: string; tag: string }>>`
+    SELECT m.steam_id, UPPER(s.tag) AS tag
+    FROM squad_members m
+    JOIN squads s ON s.id = m.squad_id AND s.status = 'approved'
+    JOIN users u ON u.steam_id = m.steam_id
+    WHERE m.status = 'member'
+      AND u.discord_id IS NOT NULL AND u.discord_id <> ''
+  `;
+  let queued = 0;
+  for (const row of rows) {
+    if (await queueDiscordNick(String(row.steam_id), String(row.tag || ""))) queued += 1;
+  }
+  return { members: rows.length, queued };
+}
+
+/** Носители активных клановых слотов сайта → роль [TAG] в Discord. */
+export async function activeClanSlotHolders() {
+  const rows = await sql<
+    Array<{ discord_id: string; tag: string; until_at: Date | string; steam_id: string }>
+  >`
+    SELECT u.discord_id, UPPER(s.tag) AS tag, sl.until_at, sl.holder_steam AS steam_id
+    FROM squad_slots sl
+    JOIN squads s ON s.id = sl.squad_id AND s.status = 'approved'
+    JOIN users u ON u.steam_id = sl.holder_steam
+    WHERE sl.until_at > NOW(3)
+      AND sl.holder_steam IS NOT NULL
+      AND u.discord_id IS NOT NULL AND u.discord_id <> ''
+    ORDER BY s.tag, sl.until_at
+  `;
+  return rows.map((row) => {
+    const until = row.until_at instanceof Date ? row.until_at : new Date(row.until_at);
+    return {
+      discordId: String(row.discord_id),
+      steamId: String(row.steam_id),
+      tag: String(row.tag || "").replace(/[^A-Z0-9]/g, "").slice(0, 8),
+      until: Number.isNaN(until.getTime()) ? "" : until.toISOString(),
+    };
+  }).filter((row) => row.tag && /^\d+$/.test(row.discordId) && row.until);
 }
 
 export async function pendingNickJobs() {
@@ -318,6 +367,14 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
     const linked = await tx<Array<{ discord_id: string | null; persona: string | null }>>`
       SELECT discord_id, persona FROM users WHERE steam_id = ${target}
     `;
+    const squadMeta = await tx<Array<{ tag: string }>>`
+      SELECT tag FROM squads WHERE id = ${squadId} LIMIT 1
+    `;
+    const squadTag = String(squadMeta[0]?.tag || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 8);
     const discordId = String(linked[0]?.discord_id || "");
     const hasDiscord = /^\d+$/.test(discordId);
     const persona = String(linked[0]?.persona || target).slice(0, 80);
@@ -328,7 +385,7 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
       VALUES (${target}, ${product?.id ?? 0}, ${"Клановый слот"}, 0, ${"clanvip"}, ${days})
     `;
     await tx`
-      INSERT INTO shop_grants (order_id, steam_id, discord_id, kind, days, status, until_at)
+      INSERT INTO shop_grants (order_id, steam_id, discord_id, kind, days, status, until_at, squad_tag)
       VALUES (
         ${Number(order[0]?.id ?? 0)},
         ${target},
@@ -336,7 +393,8 @@ export async function assignClanSlot(squadId: number, actor: string, slotId: num
         ${"clanvip"},
         ${days},
         ${hasDiscord ? "pending" : "wait"},
-        ${until}
+        ${until},
+        ${squadTag || null}
       )
     `;
     await tx`
