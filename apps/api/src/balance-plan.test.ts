@@ -504,4 +504,24 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "lonestar"), true);
 }
 
+{
+  // Сирота KRIG: waitDeath не должен держать его на чужой стороне.
+  const pack = fill(5, "valkyra", 1, { tag: "KRIG", minutes: 30 });
+  const orphan = person(20, { side: "lonestar", tag: "KRIG", minutes: 30, cooled: true });
+  const rest = [...fill(20, "lonestar", 30), ...fill(18, "valkyra", 60)];
+  const result = plan([...pack, orphan, ...rest], {
+    waitDeath: true,
+    maxMovesPerPass: 4,
+    countGap: 1,
+    tagSlack: 3,
+    eloGap: 9999,
+    scoreGap: 9999,
+    minPlayers: 4,
+  });
+  const moved = result.moves.find((move) => move.steamId === orphan.steamId);
+  assert.ok(moved, "orphan should move");
+  assert.equal(moved?.to, "valkyra");
+  assert.equal(moved?.reason, "tag");
+}
+
 console.log("balance-plan: ok");

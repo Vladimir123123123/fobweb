@@ -296,10 +296,13 @@ export function planBalance(input: {
       return player.minutes < 3;
     }
     // Выравнивание людей (±countGap) важнее закупа: иначе 61 vs 35 залипает.
-    // waitDeath остаётся для score/elo/tag.
+    // Сироту тега тоже тянем сразу к большинству (KRIG 1 vs 5).
+    // waitDeath остаётся для score/elo и обычного дележа тегов.
     if (settings.waitDeath && !player.deadOk && reason !== "count") return false;
     // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
+    // Сироту тега всё же возвращаем к своим даже после недавнего перевода.
     if (player.cooled) {
+      if (reason === "tag") return true;
       return reason === "count" && gaps.count >= settings.severeCount;
     }
     // Играет с другом (тот же тег на стороне) — не рвём, кроме крупного перепада людей.
@@ -530,6 +533,7 @@ export function planBalance(input: {
   }
 
   // Сироты тега: большинство на одной стороне, 1–2 на другой → к своим (как Jabba один против пачки FOB).
+  // Без waitDeath: иначе один KRIG на чужой стороне залипает, пока не умрёт.
   if (!softOnly && budget > 0) {
     const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
     for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
@@ -546,7 +550,10 @@ export function planBalance(input: {
       if (majority < 3 || orphans < 1 || orphans > 2 || majority < orphans * 2) continue;
       if (on(home.key).length >= settings.sideCap) continue;
       const stray = away.people
-        .filter((player) => movable(player, "tag"))
+        .filter((player) => {
+          if (taken.has(player.steamId) || player.pending) return false;
+          return true;
+        })
         .sort((left, right) => left.steamId.localeCompare(right.steamId));
       for (const person of stray) {
         if (budget < 1 || on(home.key).length >= settings.sideCap) break;
