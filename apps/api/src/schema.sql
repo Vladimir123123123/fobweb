@@ -436,6 +436,17 @@ CREATE TABLE IF NOT EXISTS tag_days (
   PRIMARY KEY (steam_id, day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS nick_jobs (
+  id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  discord_id varchar(32) NOT NULL,
+  steam_id varchar(20) NOT NULL,
+  tag varchar(8) NOT NULL DEFAULT '',
+  persona varchar(80) NOT NULL DEFAULT '',
+  status varchar(12) NOT NULL DEFAULT 'pending',
+  created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  KEY nick_jobs_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS squad_wallets (
   squad_id bigint NOT NULL PRIMARY KEY,
   coins int NOT NULL DEFAULT 0,

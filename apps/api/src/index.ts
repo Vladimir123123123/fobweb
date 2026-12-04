@@ -26,6 +26,9 @@ import {
   buyClanSlot,
   clanView,
   depositClanPoints,
+  finishNickJob,
+  pendingNickJobs,
+  queueDiscordNick,
   clearClanSlot,
   disbandSquad,
   ackReserves,
@@ -39,7 +42,7 @@ import {
   setDeputy,
   vipBadgeOf,
 } from "./clan.js";
-import { activityDaysJoin, activityDaysOf, eloLevel, eloRankScore, eloRankSql } from "./elo.js";
+import { eloLevel } from "./elo.js";
 import { squadWeekBoard, weekBoard } from "./week.js";
 import {
   buySquadPromo,
@@ -104,13 +107,14 @@ const SORTS: Record<string, string> = {
 const PUBLIC_EVENTS = new Set(["page_view", "discord_click", "share_build", "squad_banner_click", "search_land"]);
 const PROFILE_ACCENTS = new Set(["orange", "gold", "blue", "red", "green"]);
 const hits = new Map<string, { n: number; at: number }>();
-const boardCache = createSwr<Array<Record<string, unknown>>>(20_000, 70_000, 32);
+const boardCache = createSwr<{ players: Array<Record<string, unknown>>; total: number }>(20_000, 70_000, 64);
+const orderCache = createSwr<string[]>(20_000, 70_000, 24);
 const playerCache = createSwr<Record<string, unknown> | null>(15_000, 45_000, 80);
 const HISTORY_PAGE = 25;
-const RATINGS_CAP = 200;
 
 function forgetPublicStats(steamId?: string) {
   boardCache.clear();
+  orderCache.clear();
   if (steamId) playerCache.delete(steamId);
   else playerCache.clear();
 }
@@ -1181,74 +1185,126 @@ app.post("/api/events", async (request, reply) => {
   return { ok: true };
 });
 
-async function queryBoard(season: string, column: string, q: string) {
-  const rows = await sql.unsafe(
-    `SELECT ids.steam_id, COALESCE(s.season, ?) AS season, s.wardog_level, s.xp, s.account_value, s.cash, s.gold, s.unlocks,
-            s.role_assault, s.role_medic, s.role_recon, s.role_support, s.role_driver, s.role_pilot,
-            s.created_at, COALESCE(u.persona, c.persona) AS persona, COALESCE(u.avatar, c.avatar) AS avatar, u.country,
-            c.kills AS server_kills, c.deaths AS server_deaths, c.faction AS server_faction,
-            CASE
-              WHEN c.steam_id IS NULL THEN NULL
-              WHEN c.deaths = 0 THEN c.kills
-              ELSE ROUND(c.kills / c.deaths, 2)
-            END AS server_kd,
-            e.rating AS elo_rating,
-            CASE
-              WHEN e.rating IS NULL THEN NULL
-              ELSE GREATEST(1, LEAST(40, FLOOR((e.rating - 750) / 50) + 1))
-            END AS elo_level,
-            e.games AS elo_games,
-            COALESCE(act.days, 0) AS active_days,
-            ${eloRankSql()} AS elo_rank,
-            (
-              SELECT sq.tag FROM squad_members m
-              JOIN squads sq ON sq.id = m.squad_id
-              WHERE m.steam_id = ids.steam_id AND m.status = 'member' AND sq.status = 'approved'
-              ORDER BY m.role = 'leader' DESC, sq.id ASC
-              LIMIT 1
-            ) AS squad_tag
-     FROM (
-       SELECT u.steam_id
-       FROM users u
-       JOIN (
-         SELECT steam_id, MAX(created_at) AS created_at
-         FROM snapshots
-         WHERE season = ?
-         GROUP BY steam_id
-         HAVING MAX(created_at) > NOW(3) - INTERVAL 48 HOUR
-       ) latest ON latest.steam_id = u.steam_id
-       WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
-     ) ids
-     LEFT JOIN users u ON u.steam_id = ids.steam_id
-     LEFT JOIN (
-       SELECT s.*
-       FROM snapshots s
-       JOIN (
-         SELECT steam_id, MAX(created_at) AS created_at
-         FROM snapshots
-         WHERE season = ?
-         GROUP BY steam_id
-       ) latest ON latest.steam_id = s.steam_id AND latest.created_at = s.created_at
-       WHERE s.season = ?
-     ) s ON s.steam_id = ids.steam_id
-     LEFT JOIN server_combat c ON c.steam_id = ids.steam_id
-     LEFT JOIN player_elo e ON e.steam_id = ids.steam_id
-     ${activityDaysJoin("ids.steam_id")}
-     WHERE (? = '' OR COALESCE(u.persona, c.persona) LIKE ? OR ids.steam_id LIKE ?)
-     ORDER BY ${column === "elo_rating"
-       ? "e.rating IS NULL, elo_rank DESC, e.rating DESC, e.games DESC"
-       : `\`${column}\` IS NULL, \`${column}\` DESC, elo_rating IS NULL, elo_rating DESC`}, xp IS NULL, xp DESC, COALESCE(u.persona, c.persona) ASC
-     LIMIT 200`,
-    [season, season, season, season, q, `%${q}%`, `%${q}%`],
-  );
-  return rows as Array<Record<string, unknown>>;
+const BOARD_ORDER: Record<string, string> = {
+  elo_rating: "e.rating IS NULL, e.rating DESC, e.games DESC, ids.steam_id ASC",
+  wardog_level: "s.wardog_level IS NULL, s.wardog_level DESC",
+  xp: "s.xp IS NULL, s.xp DESC",
+  account_value: "s.account_value IS NULL, s.account_value DESC",
+  cash: "s.cash IS NULL, s.cash DESC",
+  gold: "s.gold IS NULL, s.gold DESC",
+  unlocks: "s.unlocks IS NULL, s.unlocks DESC",
+  role_assault: "s.role_assault IS NULL, s.role_assault DESC",
+  role_medic: "s.role_medic IS NULL, s.role_medic DESC",
+  role_recon: "s.role_recon IS NULL, s.role_recon DESC",
+  role_support: "s.role_support IS NULL, s.role_support DESC",
+  role_driver: "s.role_driver IS NULL, s.role_driver DESC",
+  role_pilot: "s.role_pilot IS NULL, s.role_pilot DESC",
+  server_kills: "c.kills IS NULL, c.kills DESC",
+  server_deaths: "c.deaths IS NULL, c.deaths DESC",
+  server_kd: "c.steam_id IS NULL, (CASE WHEN c.deaths = 0 THEN c.kills ELSE c.kills / c.deaths END) DESC",
+};
+
+function boardOrder(column: string) {
+  const primary = BOARD_ORDER[column] ?? BOARD_ORDER.elo_rating;
+  if (column === "elo_rating") return primary;
+  return `${primary}, e.rating IS NULL, e.rating DESC, s.xp IS NULL, s.xp DESC, COALESCE(u.persona, c.persona) ASC, ids.steam_id ASC`;
 }
 
-async function ratingsBoard(season: string, sort: string, q: string) {
+function boardFrom() {
+  return `
+    FROM (
+      SELECT steam_id FROM server_combat WHERE steam_id REGEXP '^[0-9]{17}$'
+      UNION
+      SELECT steam_id FROM played_matches
+      WHERE steam_id REGEXP '^[0-9]{17}$' AND match_key NOT LIKE 'legacy-%'
+    ) ids
+    LEFT JOIN users u ON u.steam_id = ids.steam_id
+    LEFT JOIN (
+      SELECT s.*
+      FROM snapshots s
+      JOIN (
+        SELECT steam_id, MAX(created_at) AS created_at
+        FROM snapshots
+        WHERE season = ?
+        GROUP BY steam_id
+      ) latest ON latest.steam_id = s.steam_id AND latest.created_at = s.created_at
+      WHERE s.season = ?
+    ) s ON s.steam_id = ids.steam_id
+    LEFT JOIN server_combat c ON c.steam_id = ids.steam_id
+    LEFT JOIN player_elo e ON e.steam_id = ids.steam_id
+    WHERE (? = '' OR COALESCE(u.persona, c.persona, '') LIKE ? OR ids.steam_id LIKE ?)
+  `;
+}
+
+function boardSelect() {
+  return `
+    SELECT ids.steam_id, COALESCE(s.season, ?) AS season, s.wardog_level, s.xp, s.account_value, s.cash, s.gold, s.unlocks,
+           s.role_assault, s.role_medic, s.role_recon, s.role_support, s.role_driver, s.role_pilot,
+           s.created_at, COALESCE(u.persona, c.persona) AS persona, COALESCE(u.avatar, c.avatar) AS avatar, u.country,
+           c.kills AS server_kills, c.deaths AS server_deaths, c.faction AS server_faction,
+           CASE
+             WHEN c.steam_id IS NULL THEN NULL
+             WHEN c.deaths = 0 THEN c.kills
+             ELSE ROUND(c.kills / c.deaths, 2)
+           END AS server_kd,
+           e.rating AS elo_rating,
+           CASE
+             WHEN e.rating IS NULL THEN NULL
+             ELSE GREATEST(1, LEAST(40, FLOOR((e.rating - 750) / 50) + 1))
+           END AS elo_level,
+           e.games AS elo_games,
+           (
+             SELECT sq.tag FROM squad_members m
+             JOIN squads sq ON sq.id = m.squad_id
+             WHERE m.steam_id = ids.steam_id AND m.status = 'member' AND sq.status = 'approved'
+             ORDER BY m.role = 'leader' DESC, sq.id ASC
+             LIMIT 1
+           ) AS squad_tag
+  `;
+}
+
+async function queryBoard(season: string, column: string, q: string, offset: number, limit: number) {
+  const from = boardFrom();
+  const filter = [season, season, q, `%${q}%`, `%${q}%`];
+  const totals = await sql.unsafe<Array<{ n: number }>>(
+    `SELECT COUNT(*) AS n ${from}`,
+    filter,
+  );
+  const rows = await sql.unsafe(
+    `${boardSelect()}
+     ${from}
+     ORDER BY ${boardOrder(column)}
+     LIMIT ? OFFSET ?`,
+    [season, ...filter, limit, offset],
+  );
+  return {
+    total: Number(totals[0]?.n) || 0,
+    players: rows as Array<Record<string, unknown>>,
+  };
+}
+
+async function ratingsBoard(season: string, sort: string, q: string, offset: number, limit: number) {
   const column = SORTS[sort] ?? "";
-  if (!/^[a-z_]+$/.test(column)) return [];
-  const { value } = await boardCache.get(`${season}|${column}|${q}`, () => queryBoard(season, column, q));
+  if (!/^[a-z_]+$/.test(column) || !BOARD_ORDER[column]) return { players: [], total: 0 };
+  const { value } = await boardCache.get(
+    `${season}|${column}|${q}|${offset}|${limit}`,
+    () => queryBoard(season, column, q, offset, limit),
+  );
   return value;
+}
+
+async function boardPlace(season: string, sort: string, q: string, steamId: string) {
+  const column = SORTS[sort] ?? "";
+  if (!/^[a-z_]+$/.test(column) || !BOARD_ORDER[column] || !/^\d{17}$/.test(steamId)) return null;
+  const { value } = await orderCache.get(`${season}|${column}|${q}`, async () => {
+    const rows = await sql.unsafe<Array<{ steam_id: string }>>(
+      `SELECT ids.steam_id ${boardFrom()} ORDER BY ${boardOrder(column)}`,
+      [season, season, q, `%${q}%`, `%${q}%`],
+    );
+    return rows.map((row) => String(row.steam_id));
+  });
+  const index = value.indexOf(steamId);
+  return index >= 0 ? index + 1 : null;
 }
 
 function pageLimit(value: unknown, fallback: number, max: number) {
@@ -1262,19 +1318,21 @@ app.get("/api/ratings", async (request, reply) => {
   const sort = SORTS[text(query.sort, 20)] ? text(query.sort, 20) : "elo";
   const season = text(query.season, 20) || config.season;
   const q = text(query.q, 40).replace(/[%_]/g, "");
-  const offset = Math.min(RATINGS_CAP, Math.max(0, Math.trunc(Number(query.offset) || 0)));
-  const limit = pageLimit(query.limit, 40, 50);
-  const players = await ratingsBoard(season, sort, q);
-  const page = players.slice(offset, offset + limit);
+  const offset = Math.min(100_000, Math.max(0, Math.trunc(Number(query.offset) || 0)));
+  const limit = pageLimit(query.limit, 20, 100);
+  const focus = text(query.steam, 20);
+  const board = await ratingsBoard(season, sort, q, offset, limit);
+  const place = /^\d{17}$/.test(focus) ? await boardPlace(season, sort, q, focus) : null;
   reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
   return {
     season,
     sort,
-    total: players.length,
+    total: board.total,
     offset,
     limit,
-    hasMore: offset + page.length < players.length,
-    players: page,
+    place,
+    hasMore: offset + board.players.length < board.total,
+    players: board.players,
   };
 });
 
@@ -1355,7 +1413,6 @@ async function buildPlayer(steamId: string) {
     combat: await combatCard(steamId),
     punishments: await punishmentsFor(steamId),
     vip: await vipBadgeOf(steamId),
-    activityDays: await activityDaysOf(steamId),
     squad: squad ? {
       id: squad.id,
       name: squad.name,
@@ -1404,12 +1461,12 @@ app.get("/api/players/:steamId", async (request, reply) => {
   if (!/^\d{17}$/.test(steamId)) return notFound(reply);
   const { value } = await playerCache.get(steamId, () => buildPlayer(steamId));
   if (!value) return notFound(reply);
-  const board = await ratingsBoard(config.season, "level", "");
-  const place = board.findIndex((row) => String(row.steam_id) === steamId);
+  const board = await ratingsBoard(config.season, "level", "", 0, 1);
+  const place = await boardPlace(config.season, "level", "", steamId);
   reply.header("cache-control", "public, max-age=15, stale-while-revalidate=45");
   return {
     ...withHistoryPage(value, 0, HISTORY_PAGE),
-    ladder: { place: place >= 0 ? place + 1 : null, of: board.length, sort: "level" },
+    ladder: { place, of: board.total, sort: "level" },
   };
 });
 
@@ -1463,6 +1520,7 @@ app.post("/api/bot/clan/join", async (request, reply) => {
     `;
   });
   await sql`INSERT INTO events (name, steam_id) VALUES ('bot_clan_join', ${steamId})`;
+  await queueDiscordNick(steamId, "FOB");
   return { ok: true, squadId, tag: "FOB" };
 });
 
@@ -1682,24 +1740,14 @@ app.get("/api/bot/elo", async (request, reply) => {
     losses: number;
     persona: string | null;
     discord_id: string | null;
-    active_days: number;
   }>>(
     `SELECT e.steam_id, e.rating, e.games, e.wins, e.losses,
             COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona,
-            u.discord_id,
-            COALESCE(act.days, 0) AS active_days
+            u.discord_id
      FROM player_elo e
-     INNER JOIN users u ON u.steam_id = e.steam_id
+     LEFT JOIN users u ON u.steam_id = e.steam_id
      LEFT JOIN server_combat c ON c.steam_id = e.steam_id
-     ${activityDaysJoin("e.steam_id")}
-     WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
-       AND EXISTS (
-         SELECT 1 FROM snapshots s
-         WHERE s.steam_id = e.steam_id
-           AND s.created_at > NOW(3) - INTERVAL 48 HOUR
-         LIMIT 1
-       )
-     ORDER BY e.rating IS NULL, ${eloRankSql()} DESC, e.rating DESC, e.games DESC, e.steam_id ASC
+     ORDER BY e.rating DESC, e.games DESC, e.steam_id ASC
      LIMIT 100`,
   );
   const needSteam = top
@@ -1739,7 +1787,6 @@ app.get("/api/bot/elo", async (request, reply) => {
     games: Number(row.games) || 0,
     wins: Number(row.wins) || 0,
     losses: Number(row.losses) || 0,
-    activeDays: Number(row.active_days) || 0,
     discordId: row.discord_id ? String(row.discord_id) : "",
   }));
   type EloMe = {
@@ -1751,7 +1798,6 @@ app.get("/api/bot/elo", async (request, reply) => {
     games: number;
     wins: number;
     losses: number;
-    activeDays: number;
     inTop: boolean;
   };
   async function eloMeOf(steamId: string): Promise<EloMe | null> {
@@ -1763,15 +1809,12 @@ app.get("/api/bot/elo", async (request, reply) => {
       wins: number;
       losses: number;
       persona: string | null;
-      active_days: number;
     }>>(
       `SELECT e.steam_id, e.rating, e.games, e.wins, e.losses,
-              COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona,
-              COALESCE(act.days, 0) AS active_days
+              COALESCE(NULLIF(u.persona, ''), NULLIF(c.persona, '')) AS persona
        FROM player_elo e
        LEFT JOIN users u ON u.steam_id = e.steam_id
        LEFT JOIN server_combat c ON c.steam_id = e.steam_id
-       ${activityDaysJoin("e.steam_id")}
        WHERE e.steam_id = ?
        LIMIT 1`,
       [steamId],
@@ -1780,8 +1823,6 @@ app.get("/api/bot/elo", async (request, reply) => {
     if (!row) return null;
     const rating = Number(row.rating) || 0;
     const games = Number(row.games) || 0;
-    const activeDays = Number(row.active_days) || 0;
-    const score = eloRankScore(rating, activeDays);
     let persona = String(row.persona || "").trim();
     if (!persona || persona === steamId) {
       const got = await steamProfiles([steamId]);
@@ -1790,24 +1831,10 @@ app.get("/api/bot/elo", async (request, reply) => {
     const ahead = await sql.unsafe<Array<{ n: number }>>(
       `SELECT COUNT(*) AS n
        FROM player_elo e
-       INNER JOIN users u ON u.steam_id = e.steam_id
-       ${activityDaysJoin("e.steam_id")}
-       WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
-         AND EXISTS (
-           SELECT 1 FROM snapshots s
-           WHERE s.steam_id = e.steam_id
-             AND s.created_at > NOW(3) - INTERVAL 48 HOUR
-           LIMIT 1
-         )
-         AND (
-           ${eloRankSql()} > ?
-           OR (${eloRankSql()} = ? AND (
-             e.rating > ?
-             OR (e.rating = ? AND e.games > ?)
-             OR (e.rating = ? AND e.games = ? AND e.steam_id < ?)
-           ))
-         )`,
-      [score, score, rating, rating, games, rating, games, steamId],
+       WHERE e.rating > ?
+          OR (e.rating = ? AND e.games > ?)
+          OR (e.rating = ? AND e.games = ? AND e.steam_id < ?)`,
+      [rating, rating, games, rating, games, steamId],
     );
     const rank = Number(ahead[0]?.n || 0) + 1;
     return {
@@ -1819,7 +1846,6 @@ app.get("/api/bot/elo", async (request, reply) => {
       games,
       wins: Number(row.wins) || 0,
       losses: Number(row.losses) || 0,
-      activeDays,
       inTop: rank <= 100,
     };
   }
@@ -1852,9 +1878,7 @@ app.get("/api/bot/board", async (request, reply) => {
             CASE
               WHEN e.rating IS NULL THEN NULL
               ELSE GREATEST(1, LEAST(40, FLOOR((e.rating - 750) / 50) + 1))
-            END AS elo_level,
-            COALESCE(act.days, 0) AS active_days,
-            ${eloRankSql()} AS elo_rank
+            END AS elo_level
      FROM users u
      JOIN (
        SELECT s.*
@@ -1868,7 +1892,6 @@ app.get("/api/bot/board", async (request, reply) => {
        WHERE s.season = ?
      ) s ON s.steam_id = u.steam_id
      LEFT JOIN player_elo e ON e.steam_id = u.steam_id
-     ${activityDaysJoin("u.steam_id")}
      WHERE u.hide_leaderboard = 0 AND u.cis_opt_in = 1
        AND (
          ? = 0 OR EXISTS (
@@ -1879,7 +1902,7 @@ app.get("/api/bot/board", async (request, reply) => {
          )
        )
      ORDER BY ${eloSort
-       ? "e.rating IS NULL, elo_rank DESC, e.rating DESC"
+       ? "e.rating IS NULL, e.rating DESC, e.games DESC"
        : `\`${column}\` IS NULL, \`${column}\` DESC, elo_rating IS NULL, elo_rating DESC`}, xp IS NULL, xp DESC, u.persona ASC
      LIMIT 200`,
     [season, season, season, fobOnly ? 1 : 0],
@@ -2092,6 +2115,7 @@ app.post("/api/squads", async (request, reply) => {
     VALUES (${created[0].id}, ${steamId}, 'leader', 'member', NOW(3))
   `;
   await sql`INSERT INTO events (name, steam_id) VALUES ('squad_create', ${steamId})`;
+  await queueDiscordNick(steamId, tag);
   return { id: created[0].id };
 });
 
@@ -2173,6 +2197,8 @@ app.post("/api/squads/:id/decide", async (request, reply) => {
       WHERE squad_id = ${id} AND steam_id = ${target} AND status = 'pending' AND role <> 'leader'
     `;
     if (!updated.length) return reply.code(400).send({ error: "gone" });
+    const squad = await sql<Array<{ tag: string }>>`SELECT tag FROM squads WHERE id = ${id}`;
+    await queueDiscordNick(target, String(squad[0]?.tag || ""));
   } else {
     const removed = await sql`
       DELETE FROM squad_members
@@ -2793,6 +2819,18 @@ app.post("/api/bot/discord-links", async (request, reply) => {
     return { ok: true };
   }
   return reply.code(400).send({ error: "bad_request" });
+});
+
+app.get("/api/bot/nick-jobs", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  return { jobs: await pendingNickJobs() };
+});
+
+app.post("/api/bot/nick-jobs/ack", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const id = Number(asObject(request.body)?.id);
+  if (!Number.isInteger(id) || id < 1 || !(await finishNickJob(id))) return notFound(reply);
+  return { ok: true };
 });
 
 app.get("/api/bot/shop-grants", async (request, reply) => {

@@ -210,31 +210,81 @@ export async function memberHasStats(steamId: string, db: Sql = sql) {
   return rows.length > 0;
 }
 
+/** Очередь для бота: Discord-ник [TAG] ник (имя). Без discord_id — пропускаем. */
+export async function queueDiscordNick(steamId: string, tag: string) {
+  if (!/^\d{17}$/.test(steamId)) return;
+  const cleanTag = String(tag || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+  const rows = await sql<Array<{ discord_id: string | null; persona: string | null; discord_name: string | null }>>`
+    SELECT discord_id, persona, discord_name FROM users WHERE steam_id = ${steamId} LIMIT 1
+  `;
+  const discordId = String(rows[0]?.discord_id || "");
+  if (!/^\d{5,32}$/.test(discordId)) return;
+  const persona = String(rows[0]?.persona || rows[0]?.discord_name || "")
+    .trim()
+    .slice(0, 80);
+  await sql`
+    INSERT INTO nick_jobs (discord_id, steam_id, tag, persona, status)
+    VALUES (${discordId}, ${steamId}, ${cleanTag}, ${persona}, ${"pending"})
+  `;
+}
+
+export async function pendingNickJobs() {
+  const rows = await sql<
+    Array<{ id: number; discord_id: string; steam_id: string; tag: string; persona: string }>
+  >`
+    SELECT id, discord_id, steam_id, tag, persona
+    FROM nick_jobs
+    WHERE status = 'pending'
+    ORDER BY id
+    LIMIT 40
+  `;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    discordId: String(row.discord_id),
+    steamId: String(row.steam_id),
+    tag: String(row.tag || ""),
+    persona: String(row.persona || ""),
+  }));
+}
+
+export async function finishNickJob(id: number) {
+  const updated = await sql<{ affected?: number }[]>`
+    UPDATE nick_jobs SET status = 'done' WHERE id = ${id} AND status = 'pending'
+  `;
+  return Boolean(updated[0]?.affected);
+}
+
 export async function addMember(squadId: number, actor: string, target: string) {
   const office = await officerOf(squadId, actor);
   if (!office) return { error: "forbidden" as const };
   if (!/^\d{17}$/.test(target) || target === actor) return { error: "bad_request" as const };
-  return sql.begin(async (tx) => {
-    const squad = await tx<Array<{ status: string }>>`
-      SELECT status FROM squads WHERE id = ${squadId} FOR UPDATE
+  const result = await sql.begin(async (tx) => {
+    const squad = await tx<Array<{ status: string; tag: string }>>`
+      SELECT status, tag FROM squads WHERE id = ${squadId} FOR UPDATE
     `;
-    if (!squad.length || squad[0].status !== "approved") return { error: "gone" as const };
+    if (!squad.length || squad[0].status !== "approved") return { error: "gone" as const, tag: "" };
     const seat = await tx<Array<{ squad_id: number; status: string; role: string }>>`
       SELECT squad_id, status, role FROM squad_members WHERE steam_id = ${target} FOR UPDATE
     `;
     if (seat.some((row) => row.status === "member" && Number(row.squad_id) === squadId)) {
-      return { error: "already" as const };
+      return { error: "already" as const, tag: "" };
     }
     if (seat.some((row) => row.status === "member" && Number(row.squad_id) !== squadId)) {
-      return { error: "elsewhere" as const };
+      return { error: "elsewhere" as const, tag: "" };
     }
     await tx`DELETE FROM squad_members WHERE steam_id = ${target}`;
     await tx`
       INSERT INTO squad_members (squad_id, steam_id, role, status, joined_at)
       VALUES (${squadId}, ${target}, 'member', 'member', NOW(3))
     `;
-    return { error: "" as const };
+    return { error: "" as const, tag: String(squad[0].tag || "") };
   });
+  if (!result.error) await queueDiscordNick(target, result.tag);
+  return { error: result.error };
 }
 
 export async function assignClanSlot(squadId: number, actor: string, slotId: number, target: string) {
@@ -338,7 +388,7 @@ export async function removeMember(squadId: number, actor: string, target: strin
   const office = await officerOf(squadId, actor);
   if (!office) return { error: "forbidden" as const };
   if (!/^\d{17}$/.test(target) || target === actor) return { error: "bad_request" as const };
-  return sql.begin(async (tx) => {
+  const result = await sql.begin(async (tx) => {
     const rows = await tx<Array<{ role: string }>>`
       SELECT role FROM squad_members
       WHERE squad_id = ${squadId} AND steam_id = ${target} AND status = 'member'
@@ -352,6 +402,8 @@ export async function removeMember(squadId: number, actor: string, target: strin
     `;
     return { error: "" as const };
   });
+  if (!result.error) await queueDiscordNick(target, "");
+  return result;
 }
 
 export async function disbandSquad(squadId: number, actor: string) {
