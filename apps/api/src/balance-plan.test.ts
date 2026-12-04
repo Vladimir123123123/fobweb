@@ -322,19 +322,18 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Ступень отрыва уже закрыта обменами в этом матче — повторно не крутим.
+  // Даже после многих обменов в матче отрыв по очкам всё ещё даёт одну пару (кулдаун режет повтор людей).
   const strong = fill(6, "lonestar", 1, { elo: 1500, games: 20 });
   const weak = fill(6, "valkyra", 20, { elo: 900, games: 20 });
   const result = plan([...strong, ...weak], { scoreGap: 20, eloGap: 9999 }, {
     sides: [
-      { key: "lonestar", name: "Lonestar", score: 57 },
-      { key: "valkyra", name: "Valkyra", score: 15 },
+      { key: "lonestar", name: "Lonestar", score: 71 },
+      { key: "valkyra", name: "Valkyra", score: 34 },
     ],
-    scoreMovesThisMatch: 4,
+    scoreMovesThisMatch: 18,
   });
-  assert.equal(result.moves.length, 0);
-  assert.equal(result.moves.filter((move) => move.reason === "score").length, 0);
-  assert.match(result.note, /ступень|уже/);
+  assert.equal(result.moves.length, 2);
+  assert.equal(result.moves.every((move) => move.reason === "score"), true);
 }
 
 {
