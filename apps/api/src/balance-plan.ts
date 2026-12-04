@@ -10,6 +10,7 @@
  * Обмен по счёту уважает кулдаун (закуп) и не чаще 1 пары за проход, пока отрыв > scoreGap.
  * С базы (мало минут в матче) — раньше; пару с одним тегом на стороне не рвём без крупного перепада людей.
  * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
+ * waitDeath: живых с закупом не трогаем — перевод только после смерти (окно deadOk).
  */
 
 export type PlayableSide = "lonestar" | "valkyra" | "manticore";
@@ -29,6 +30,10 @@ export type BalanceSettings = {
   startGraceMin: number;
   /** До стольких минут в матче считаем «на базе» — таких двигаем раньше одетых. */
   gearSafeMin: number;
+  /** Не переводить живых: только после смерти (пока deadOk). */
+  waitDeath: boolean;
+  /** Сколько секунд после смерти можно перевести (пока на экране смерти / до респа). */
+  deathWindowSec: number;
   sustainSec: number;
   eloGap: number;
   newGraceMin: number;
@@ -54,6 +59,8 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   scoreGap: 20,
   startGraceMin: 5,
   gearSafeMin: 6,
+  waitDeath: true,
+  deathWindowSec: 100,
   sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
@@ -87,6 +94,8 @@ export type BalancePlayer = {
   games: number;
   minutes: number;
   cooled: boolean;
+  /** Недавно умер — можно перевести без сжигания закупа. */
+  deadOk?: boolean;
   /** Уже выдан боту/RCON перевод — не дублируем, пока висит. */
   pending?: boolean;
 };
@@ -162,6 +171,8 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     scoreGap: clampInt(body.scoreGap, 5, 500, base.scoreGap),
     startGraceMin: clampInt(body.startGraceMin, 0, 30, base.startGraceMin),
     gearSafeMin: clampInt(body.gearSafeMin, 0, 30, base.gearSafeMin),
+    waitDeath: body.waitDeath !== false,
+    deathWindowSec: clampInt(body.deathWindowSec, 20, 300, base.deathWindowSec),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
     eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
     newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
@@ -277,6 +288,8 @@ export function planBalance(input: {
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
     if (taken.has(player.steamId) || player.pending) return false;
+    // Живых не трогаем: закуп сгорает. Ждём смерть (или выкл. waitDeath).
+    if (settings.waitDeath && !player.deadOk) return false;
     // 3-я сторона: свежих уводим всегда; кого недавно уже кидали и он уже в матче — не жжём закуп.
     if (reason === "side") {
       if (!player.cooled) return true;
@@ -619,7 +632,11 @@ export function planBalance(input: {
     || gaps.tag > settings.tagSlack
     || gaps.elo >= settings.eloGap
     || gaps.score > settings.scoreGap
+    || exilePool.length
   ) {
+    if (settings.waitDeath) {
+      return empty("Разрыв есть — ждём смерти на переполненной стороне. Живых с закупом не переводим.");
+    }
     return empty("Разрыв есть, но переводить некого без реальной причины: новички матча, недавний перевод или мелкий тег нельзя делить.");
   }
   return empty("Стороны в допусках.");

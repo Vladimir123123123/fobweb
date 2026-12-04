@@ -3291,5 +3291,6 @@ pullBans();
 setInterval(pullBans, 60_000).unref();
 const pullBalance = () => balanceTick().then((line) => { if (line) report(line); }).catch((error) => report("баланс", error));
 pullBalance();
-setInterval(pullBalance, 45_000).unref();
+// Чаще, чтобы поймать окно после смерти (~100 с) и успеть перевести до респа.
+setInterval(pullBalance, 20_000).unref();
 refreshPublicCareers().then(() => report("карьера")).catch((error) => report("карьера", error));

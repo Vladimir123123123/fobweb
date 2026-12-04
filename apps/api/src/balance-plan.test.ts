@@ -7,7 +7,8 @@ const sides: BalanceSide[] = [
 ];
 
 function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
-  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, startGraceMin: 0, ...patch };
+  // В юнитах по умолчанию без waitDeath — иначе все старые сценарии «живых» молчат.
+  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, startGraceMin: 0, waitDeath: false, ...patch };
 }
 
 function person(index: number, patch: Partial<BalancePlayer> = {}): BalancePlayer {
@@ -422,17 +423,54 @@ assert.equal(tagFromName("Волк"), "");
 
 {
   // Старт матча, но 21 vs 44 — не ждём паузу, ровняем людей пачкой.
-  const stacked = [...fill(21, "lonestar", 1, { minutes: 2 }), ...fill(44, "valkyra", 40, { minutes: 2 })];
+  const stacked = [
+    ...fill(21, "lonestar", 1, { minutes: 2, deadOk: true }),
+    ...fill(44, "valkyra", 40, { minutes: 2, deadOk: true }),
+  ];
   const result = plan(stacked, {
     startGraceMin: 5,
     maxMovesPerPass: 4,
     countGap: 1,
     severeCount: 3,
     minPlayers: 4,
+    waitDeath: true,
   }, { matchAgeMin: 1 });
   assert.ok(result.moves.length >= 8, `expected fat pass, got ${result.moves.length}`);
   assert.equal(result.moves.every((move) => move.reason === "count"), true);
   assert.equal(result.moves.every((move) => move.to === "lonestar"), true);
+}
+
+{
+  // Живых не трогаем — даже при огромном перепаде.
+  const stacked = [...fill(21, "lonestar", 1), ...fill(44, "valkyra", 40)];
+  const result = plan(stacked, {
+    waitDeath: true,
+    maxMovesPerPass: 16,
+    countGap: 1,
+    severeCount: 3,
+    minPlayers: 4,
+  });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /смерть|живых/i);
+}
+
+{
+  // После смерти — можно.
+  const stacked = [
+    ...fill(21, "lonestar", 1),
+    ...fill(40, "valkyra", 40),
+    ...fill(4, "valkyra", 100, { deadOk: true }),
+  ];
+  const result = plan(stacked, {
+    waitDeath: true,
+    maxMovesPerPass: 4,
+    countGap: 1,
+    severeCount: 3,
+    minPlayers: 4,
+  });
+  assert.equal(result.moves.length, 4);
+  assert.equal(result.moves.every((move) => move.reason === "count" && move.to === "lonestar"), true);
+  assert.equal(result.moves.every((move) => move.steamId.startsWith("7656119") && Number(move.steamId.slice(-3)) >= 100), true);
 }
 
 console.log("balance-plan: ok");

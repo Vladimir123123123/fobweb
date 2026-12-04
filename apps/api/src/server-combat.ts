@@ -318,6 +318,12 @@ export async function ingestCombat(): Promise<number> {
     await noteLiveMatch({ map: live.map, name: live.name });
   }).catch(() => undefined);
   noteKills(players);
+  try {
+    const { noteRosterDeaths } = await import("./balance.js");
+    noteRosterDeaths(players);
+  } catch {
+    /* баланс мог ещё не подняться */
+  }
   void refreshHours(players.map((player) => player.steamId));
   const gained = new Map<string, number>();
   for (const player of players) {

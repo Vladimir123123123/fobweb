@@ -80,6 +80,7 @@ function touchAbSession(map: string, scores: number[]) {
   if (!reset && had && had.lastMaxScore >= 15 && maxScore <= 3) reset = true;
   if (reset) {
     abSession = { map: mapKey, startedAt: now, lastMaxScore: maxScore, key: `${mapKey}:${now}` };
+    deathWatch.clear();
   } else if (abSession) {
     abSession.lastMaxScore = Math.max(abSession.lastMaxScore, maxScore);
   }
@@ -172,17 +173,58 @@ function rosterRows(raw: unknown) {
     const row = item as Record<string, unknown>;
     const steamId = String(row.steamId || "").trim();
     if (!/^\d{17}$/.test(steamId)) return [];
+    const deaths = Number(row.deaths);
     return [{
       steamId,
       name: String(row.name || "").trim().slice(0, 80),
       faction: String(row.faction || "").trim().slice(0, 40),
+      deaths: Number.isFinite(deaths) && deaths > 0 ? Math.floor(deaths) : 0,
     }];
   });
 }
 
+/** Рост deaths в RCON = только что умер → можно перевести, пока не зареспаунился. */
+const deathWatch = new Map<string, { deaths: number; diedAt: number }>();
+
+export function noteRosterDeaths(rows: Array<{ steamId: string; deaths: number }>) {
+  const now = Date.now();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const steamId = String(row.steamId || "").trim();
+    if (!/^\d{17}$/.test(steamId)) continue;
+    seen.add(steamId);
+    const deaths = Math.max(0, Math.floor(Number(row.deaths) || 0));
+    const prev = deathWatch.get(steamId);
+    if (!prev) {
+      deathWatch.set(steamId, { deaths, diedAt: 0 });
+      continue;
+    }
+    if (deaths < prev.deaths) {
+      deathWatch.set(steamId, { deaths, diedAt: 0 });
+    } else if (deaths > prev.deaths) {
+      deathWatch.set(steamId, { deaths, diedAt: now });
+    }
+  }
+  if (deathWatch.size > 800) {
+    for (const id of [...deathWatch.keys()]) {
+      if (!seen.has(id)) deathWatch.delete(id);
+    }
+  }
+}
+
+function recentlyDead(steamId: string, windowSec: number) {
+  const row = deathWatch.get(steamId);
+  if (!row?.diedAt) return false;
+  return Date.now() - row.diedAt <= Math.max(20, windowSec) * 1000;
+}
+
+export function resetDeathWatch() {
+  deathWatch.clear();
+}
+
 async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   let factionRows: Array<{ name: string; score: number }> = [];
-  let roster: Array<{ steamId: string; name: string; faction: string }> = [];
+  let roster: Array<{ steamId: string; name: string; faction: string; deaths: number }> = [];
   let mapHint = "";
   let scoreCap = 0;
   let executor: Scene["executor"] = "bot";
@@ -225,6 +267,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     canMove = true;
     canMoveNote = "Состав присылает бот. Переводы уйдут через него.";
   }
+  noteRosterDeaths(roster);
   const named = (key: PlayableSide) => PLAYABLE_OPTIONS.find((row) => row.key === key)?.name || key;
   const scoreOf = (key: PlayableSide) => {
     const row = factionRows.find((faction) => sideKeyOf(faction.name) === key);
@@ -339,6 +382,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       games: card ? Math.max(0, Math.round(Number(card.games) || 0)) : 0,
       minutes: minuteOf.get(player.steamId) ?? 0,
       cooled: cooled.has(player.steamId) || failed || handed,
+      deadOk: recentlyDead(player.steamId, settings.deathWindowSec),
       pending: handed,
     }];
   });
