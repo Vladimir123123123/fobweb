@@ -260,9 +260,9 @@ export function planBalance(input: {
   }
   // Лимит матча режет только count/tag/elo. С неиграбельной стороны (зелёные и т.п.) уводим всегда.
   const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
-  // Большой перепад людей — больше за проход, иначе 21 vs 44 чинится минутами.
+  // Большой перепад людей — больше за проход (настройка maxMovesPerPass — мягкий режим).
   const passCap = gaps.count >= graceCountFloor
-    ? Math.max(settings.maxMovesPerPass, Math.min(16, Math.ceil(gaps.count / 2)))
+    ? Math.max(settings.maxMovesPerPass, Math.min(24, Math.ceil(gaps.count / 2)))
     : settings.maxMovesPerPass;
 
   const placed = new Map(players.map((player) => [player.steamId, player.side]));
@@ -295,8 +295,9 @@ export function planBalance(input: {
       if (!player.cooled) return true;
       return player.minutes < 3;
     }
-    // Живых на играбельных сторонах не трогаем: закуп сгорает. Ждём смерть (или выкл. waitDeath).
-    if (settings.waitDeath && !player.deadOk) return false;
+    // Выравнивание людей (±countGap) важнее закупа: иначе 61 vs 35 залипает.
+    // waitDeath остаётся для score/elo/tag.
+    if (settings.waitDeath && !player.deadOk && reason !== "count") return false;
     // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
     if (player.cooled) {
       return reason === "count" && gaps.count >= settings.severeCount;
