@@ -617,7 +617,59 @@ p { color: var(--muted); line-height: 1.55; }
 }
 .pod-1 b { font-size: 52px; }
 .pod small { color: var(--muted); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
+.pod .elo-chg { margin-top: 2px; min-width: 72px; }
 .pod { position: relative; }
+.elo-cell {
+  min-width: 7.5rem;
+}
+.elo-cell .elo-num {
+  display: inline-block;
+  min-width: 3.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.elo-chg {
+  display: inline-grid;
+  grid-template-columns: 36px auto;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  vertical-align: middle;
+  font-family: Oswald, "Golos Text", sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  font-style: normal;
+}
+.elo-chg em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.elo-chg .elo-bar {
+  display: block;
+  height: 4px;
+  width: 100%;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  position: relative;
+  overflow: hidden;
+}
+.elo-chg .elo-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 0%);
+  border-radius: inherit;
+  background: currentColor;
+}
+.elo-chg.is-up { color: #3ecf8e; }
+.elo-chg.is-down { color: #ff5c5c; }
+.elo-chg.is-flat {
+  color: var(--muted);
+  grid-template-columns: auto;
+  margin-left: 8px;
+  font-size: 11px;
+}
+.elo-chg.is-flat .elo-bar { display: none; }
 .pod em {
   position: absolute;
   top: 10px;

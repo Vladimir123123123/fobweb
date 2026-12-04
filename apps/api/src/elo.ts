@@ -111,6 +111,7 @@ async function ensureTables() {
       games int NOT NULL DEFAULT 0,
       wins int NOT NULL DEFAULT 0,
       losses int NOT NULL DEFAULT 0,
+      last_delta int NOT NULL DEFAULT 0,
       updated_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
         ON UPDATE current_timestamp(3)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -122,6 +123,11 @@ async function ensureTables() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await sql.unsafe(`CREATE INDEX IF NOT EXISTS player_elo_rating ON player_elo (rating)`);
+  try {
+    await sql.unsafe(`ALTER TABLE player_elo ADD COLUMN last_delta int NOT NULL DEFAULT 0`);
+  } catch {
+    /* колонка уже есть */
+  }
 }
 
 async function ratingsOf(ids: string[]) {
@@ -138,18 +144,21 @@ async function ratingsOf(ids: string[]) {
 }
 
 async function writeRatings(
-  updates: Array<{ steamId: string; rating: number; win: boolean }>,
+  updates: Array<{ steamId: string; rating: number; win: boolean; delta: number }>,
 ) {
   const chunk = 80;
   for (let offset = 0; offset < updates.length; offset += chunk) {
     const part = updates.slice(offset, offset + chunk);
-    const marks = part.map(() => "(?, ?, 1, ?, ?)").join(", ");
+    const marks = part.map(() => "(?, ?, 1, ?, ?, ?)").join(", ");
     const values: unknown[] = [];
-    for (const row of part) values.push(row.steamId, row.rating, row.win ? 1 : 0, row.win ? 0 : 1);
+    for (const row of part) {
+      values.push(row.steamId, row.rating, row.win ? 1 : 0, row.win ? 0 : 1, Math.round(row.delta));
+    }
     await sql.unsafe(
-      `INSERT INTO player_elo (steam_id, rating, games, wins, losses)
+      `INSERT INTO player_elo (steam_id, rating, games, wins, losses, last_delta)
        VALUES ${marks}
        ON DUPLICATE KEY UPDATE
+         last_delta = VALUES(rating) - rating,
          rating = VALUES(rating),
          games = games + 1,
          wins = wins + VALUES(wins),
@@ -209,7 +218,7 @@ export async function applyMatchElo(matchKey: string) {
     sideAvg.set(key, sum / list.length);
   }
 
-  const updates: Array<{ steamId: string; rating: number; win: boolean }> = [];
+  const updates: Array<{ steamId: string; rating: number; win: boolean; delta: number }> = [];
   for (const [key, list] of bySide) {
     const foes = [...sideAvg.entries()].filter(([side]) => side !== key).map(([, avg]) => avg);
     if (!foes.length) continue;
@@ -223,7 +232,7 @@ export async function applyMatchElo(matchKey: string) {
       const kd = (Number(row.kills) || 0) / Math.max(1, Number(row.deaths) || 0);
       const tilt = Math.max(-0.15, Math.min(0.15, (kd - 1) * 0.05));
       const next = clamp(mine + ELO_K * (score - expectedScore(mine, opp) + (win ? tilt : -tilt)));
-      updates.push({ steamId, rating: next, win });
+      updates.push({ steamId, rating: next, win, delta: next - mine });
       current.set(steamId, next);
     }
   }

@@ -147,7 +147,25 @@ import Base from "../layouts/Base.astro";
   function eloText(player: Player) {
     return num(player.elo_rating);
   }
-  function rowHtml(player: Player, place: number, ranked: boolean, hot: number) {
+  function eloDeltaOf(player: Player) {
+    const raw = Number(player.elo_delta);
+    return Number.isFinite(raw) ? Math.round(raw) : 0;
+  }
+  /** Полоска и стрелка по последнему изменению ELO после матча. */
+  function eloChangeHtml(player: Player, maxAbs: number, compact = false) {
+    const delta = eloDeltaOf(player);
+    if (!delta) return compact ? "" : `<span class="elo-chg is-flat" title="Без изменений с прошлого матча">—</span>`;
+    const up = delta > 0;
+    const abs = Math.abs(delta);
+    const pct = Math.max(12, Math.round((abs / Math.max(maxAbs, 1)) * 100));
+    const sign = up ? `+${abs}` : `−${abs}`;
+    const arrow = up ? "↑" : "↓";
+    return `<span class="elo-chg ${up ? "is-up" : "is-down"}" title="С последнего матча ${sign}">
+      <i class="elo-bar" style="--p:${pct}%" aria-hidden="true"></i>
+      <em>${arrow}${abs}</em>
+    </span>`;
+  }
+  function rowHtml(player: Player, place: number, ranked: boolean, hot: number, maxAbs: number) {
     const name = displayName(player);
     const tier = ranked ? tierOf(place) : "";
     const stats = ["level", "xp", "value", "cash", "gold", "unlocks", "assault", "medic", "recon", "support", "driver", "pilot", "kills", "deaths", "kd"];
@@ -157,7 +175,7 @@ import Base from "../layouts/Base.astro";
       <tr class="${tier}" id="p-${player.steam_id}">
         <td class="place">${place}</td>
         <td class="who-cell"><a class="who ${tier}" href="/p?id=${player.steam_id}">${face(player, 36)}<span class="name">${esc(name)}</span></a><a class="go" href="/p?id=${player.steam_id}" tabindex="-1" aria-hidden="true">Профиль</a></td>
-        <td class="${hot === 3 ? "hot" : ""}">${eloText(player)}</td>
+        <td class="elo-cell ${hot === 3 ? "hot" : ""}"><span class="elo-num">${eloText(player)}</span>${eloChangeHtml(player, maxAbs)}</td>
         <td>${num(player.elo_level)}</td>
         ${stats.map((key) => {
           const col = columns[key];
@@ -208,8 +226,9 @@ import Base from "../layouts/Base.astro";
     const ranked = q.value.trim() === "";
     const hot = columns[sort.value] ?? 3;
     const start = offset;
+    const maxAbs = Math.max(1, ...players.map((player) => Math.abs(eloDeltaOf(player))));
     if (fresh) {
-      const placeNote = "ELO — по победам и поражениям на сервере. Матч короче 20 минут не идёт в зачёт. Размер состава не важен.";
+      const placeNote = "ELO — по победам и поражениям на сервере. Матч короче 20 минут не идёт в зачёт. Стрелка и полоска — изменение с последнего зачтённого матча.";
       note.textContent = [`Сезон ${data.season}. В списке ${total}.`, rewardNote, syncNote, placeNote].filter(Boolean).join(" ");
       document.querySelectorAll<HTMLTableCellElement>(".ladder th").forEach((cell, index) => {
         cell.classList.toggle("hot", index + 1 === hot);
@@ -219,6 +238,7 @@ import Base from "../layouts/Base.astro";
         const place = index + 1;
         const name = displayName(player);
         const crown = place === 1 ? `<span class="pod-crown" aria-hidden="true">♛</span>` : "";
+        const chg = sort.value === "elo" ? eloChangeHtml(player, maxAbs, true) : "";
         const eloLine = player.elo_rating != null
           ? `${eloText(player)} · ур. ${num(player.elo_level)}`
           : statText(player, sort.value);
@@ -229,10 +249,11 @@ import Base from "../layouts/Base.astro";
           ${face(player, place === 1 ? 88 : 72)}
           <strong>${esc(name)}</strong>
           <b>${sort.value === "elo" ? eloLine : statText(player, sort.value)}</b>
+          ${chg}
           <small>${eloSmall}</small>
         </a>`;
       }).join("") : "";
-      rows.innerHTML = players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot)).join("")
+      rows.innerHTML = players.map((player, index) => rowHtml(player, start + index + 1, ranked, hot, maxAbs)).join("")
         || `<tr><td colspan="20">Пока никого нет. Строка появится после игры на нашем сервере.</td></tr>`;
     }
     const pages = Math.max(1, Math.ceil(total / size));

@@ -1254,6 +1254,7 @@ function boardSelect() {
              ELSE GREATEST(1, LEAST(40, FLOOR((e.rating - 750) / 50) + 1))
            END AS elo_level,
            e.games AS elo_games,
+           COALESCE(e.last_delta, 0) AS elo_delta,
            (
              SELECT sq.tag FROM squad_members m
              JOIN squads sq ON sq.id = m.squad_id
