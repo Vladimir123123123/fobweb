@@ -206,4 +206,14 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves.length, 0);
 }
 
+{
+  const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
+  const white = [person(40, { side: "white" }), person(41, { side: "other" })];
+  const exile = [person(42, { side: "manticore" })];
+  const result = plan([...home, ...white, ...exile], { maxMovesPerPass: 4, minPlayers: 4 });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0].steamId, exile[0].steamId);
+  assert.equal(result.moves[0].reason, "side");
+}
+
 console.log("balance-plan: ok");

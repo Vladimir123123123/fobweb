@@ -190,8 +190,10 @@ export function planBalance(input: {
   const empty = (note: string): BalancePlan => ({ moves: [], note, gaps });
   if (sides.length < 2) return empty("В матче меньше двух сторон.");
   const playableKeys = new Set(sides.map((side) => side.key));
+  /** Только Lonestar/Valkyra/Manticore. White и прочее — слот выбора, с него не переносим (ломает смену команды). */
+  const factionKeys = new Set<string>(PLAYABLE_OPTIONS.map((row) => row.key));
   const onPlayable = players.filter((player) => playableKeys.has(player.side));
-  const exilePool = players.filter((player) => !playableKeys.has(player.side));
+  const exilePool = players.filter((player) => factionKeys.has(player.side) && !playableKeys.has(player.side));
   if (onPlayable.length + exilePool.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
   const scores = sides.map((side) => side.score);
   const lead = spread(scores);
