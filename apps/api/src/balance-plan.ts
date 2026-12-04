@@ -229,12 +229,15 @@ export function planBalance(input: {
   const exilePool = players.filter((player) => factionKeys.has(player.side) && !playableKeys.has(player.side));
   if (onPlayable.length + exilePool.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
   const matchAge = Math.max(0, Number(input.matchAgeMin) || 0);
-  if (settings.startGraceMin > 0 && matchAge < settings.startGraceMin) {
+  const scores = sides.map((side) => side.score);
+  const lead = spread(scores);
+  const inGrace = settings.startGraceMin > 0 && matchAge < settings.startGraceMin;
+  // Пауза старта: мелкий перекос терпим (загрузка), крупный 21 vs 44 всё же ровняем.
+  const graceCountFloor = Math.max(8, settings.severeCount * 2);
+  if (inGrace && gaps.count < graceCountFloor) {
     const left = Math.max(1, Math.ceil(settings.startGraceMin - matchAge));
     return empty(`Матч только начался, переводы через ${left} мин — успейте загрузиться.`);
   }
-  const scores = sides.map((side) => side.score);
-  const lead = spread(scores);
   const freezeBalance = (settings.skipLead > 0 && lead >= settings.skipLead)
     || (settings.nearCap > 0 && input.scoreCap > 0 && Math.max(...scores) >= input.scoreCap - settings.nearCap);
   if (freezeBalance && !exilePool.length) {
@@ -244,11 +247,15 @@ export function planBalance(input: {
   }
   // Лимит матча режет только count/tag/elo. С неиграбельной стороны (зелёные и т.п.) уводим всегда.
   const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
+  // Большой перепад людей — больше за проход, иначе 21 vs 44 чинится минутами.
+  const passCap = gaps.count >= graceCountFloor
+    ? Math.max(settings.maxMovesPerPass, Math.min(16, Math.ceil(gaps.count / 2)))
+    : settings.maxMovesPerPass;
 
   const placed = new Map(players.map((player) => [player.steamId, player.side]));
   const taken = new Set<string>();
   const moves: BalanceMove[] = [];
-  let budget = settings.maxMovesPerPass;
+  let budget = passCap;
   const nameOf = (key: string) => sides.find((side) => side.key === key)?.name || key;
   const on = (key: string) => players.filter((player) => placed.get(player.steamId) === key);
   const countGapNow = () => spread(sides.map((side) => on(side.key).length));
@@ -372,7 +379,7 @@ export function planBalance(input: {
   const usedExile = moves.length;
   const needCount = gaps.count > settings.countGap;
   // Выравнивание ±N по людям тоже не режется матчевым лимитом — иначе 24 vs 20 зависает после 12 переводов.
-  budget = Math.max(0, settings.maxMovesPerPass - usedExile);
+  budget = Math.max(0, passCap - usedExile);
   if (!needCount) {
     budget = Math.min(budget, Math.max(0, room));
     if (budget <= 0) {
@@ -380,6 +387,8 @@ export function planBalance(input: {
       return empty("Лимит переводов на этот матч исчерпан.");
     }
   }
+  // В паузе старта — только люди (и уже сделанный exile), без обменов по очкам/ELO/тегам.
+  const softOnly = inGrace;
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
     const pool = on(side)
@@ -457,10 +466,10 @@ export function planBalance(input: {
     waited = `По людям разрыв ${gaps.count}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.count))} с.`;
   }
 
-  const needScore = lead > settings.scoreGap;
+  const needScore = !softOnly && lead > settings.scoreGap;
   if (!needCount || !countReady) {
     if (needScore) {
-      budget = Math.max(0, settings.maxMovesPerPass - moves.length);
+      budget = Math.max(0, passCap - moves.length);
     } else {
       budget = Math.min(budget, Math.max(0, room - Math.max(0, moves.length - usedExile)));
     }
@@ -505,7 +514,7 @@ export function planBalance(input: {
   }
 
   // Сироты тега: большинство на одной стороне, 1–2 на другой → к своим (как Jabba один против пачки FOB).
-  if (budget > 0) {
+  if (!softOnly && budget > 0) {
     const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
     for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
       if (budget < 1) break;
@@ -536,7 +545,7 @@ export function planBalance(input: {
     }
   }
 
-  const tagReady = gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
+  const tagReady = !softOnly && gaps.tag > settings.tagSlack && input.held.tag >= settings.sustainSec;
   if (tagReady && budget > 0 && massGap() > settings.tagSlack) {
     const counter = wholeSmallTags(tagHeavy().key).filter((group) => mass(tagHeavy().key) - group.length > mass(tagLight().key));
     for (const group of counter) {
@@ -575,7 +584,7 @@ export function planBalance(input: {
     waited = `По тегам разрыв ${gaps.tag}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.tag))} с.`;
   }
 
-  const eloReady = gaps.elo >= settings.eloGap && input.held.elo >= settings.sustainSec;
+  const eloReady = !softOnly && gaps.elo >= settings.eloGap && input.held.elo >= settings.sustainSec;
   if (eloReady && budget >= 2) {
     const ranked = [...sides].filter((side) => on(side.key).length).sort((left, right) => average(on(right.key)) - average(on(left.key)));
     const high = ranked[0];

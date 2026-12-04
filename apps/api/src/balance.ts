@@ -52,12 +52,14 @@ type Scene = {
   movesThisMatch: number;
   scoreMovesThisMatch: number;
   matchAgeMin: number;
+  sessionKey: string;
 };
 
 const since = { count: 0, tag: 0, elo: 0, score: 0 };
 const failedUntil = new Map<string, number>();
 const blockedLogged = new Set<string>();
 let watchMatch = "";
+let watchSession = "";
 let view: LiveView | null = null;
 let lastPlan: { at: number; scene: Scene; moves: BalanceMove[] } | null = null;
 let offered: { scene: Scene; moves: BalanceMove[] } | null = null;
@@ -65,6 +67,31 @@ const handedUntil = new Map<string, number>();
 let busy = false;
 let routes: string[] | null = null;
 let routesAt = 0;
+
+/** Смена карты / обнуление счёта по RCON — новый «сеанс» АБ, даже если Nightwatch ещё держит старый match_id. */
+let abSession: { map: string; startedAt: number; lastMaxScore: number; key: string } | null = null;
+
+function touchAbSession(map: string, scores: number[]) {
+  const mapKey = map.trim() || "unknown";
+  const maxScore = scores.length ? Math.max(...scores) : 0;
+  const now = Date.now();
+  const had = abSession;
+  let reset = !had || had.map !== mapKey;
+  if (!reset && had && had.lastMaxScore >= 15 && maxScore <= 3) reset = true;
+  if (reset) {
+    abSession = { map: mapKey, startedAt: now, lastMaxScore: maxScore, key: `${mapKey}:${now}` };
+  } else if (abSession) {
+    abSession.lastMaxScore = Math.max(abSession.lastMaxScore, maxScore);
+  }
+  const session = abSession!;
+  return {
+    sessionKey: session.key,
+    matchAgeMin: Math.max(0, (now - session.startedAt) / 60_000),
+    /** Только что сменилась карта/счёт (не холодный старт процесса). */
+    mapFresh: reset && Boolean(had),
+    coldStart: reset && !had,
+  };
+}
 
 function heldSeconds(active: boolean, key: "count" | "tag" | "elo" | "score") {
   if (!active) {
@@ -238,11 +265,28 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       ORDER BY started_at DESC
       LIMIT 1
     `;
-  const matchId = liveId || String(clock[0]?.match_id || "");
   const map = String(mapHint || clock[0]?.map_name || "").slice(0, 80);
-  const matchAgeMin = clock[0]?.started_at != null
-    ? Math.max(0, Math.round(Number(clock[0].age_min) || 0))
-    : 999;
+  const session = touchAbSession(map, factionRows.map((row) => row.score));
+  // Без live match_id не цепляемся к старому Europe на 6 часов — иначе пауза старта не срабатывает.
+  const matchId = liveId || `ab:${session.sessionKey}`;
+  const clockAge = clock[0]?.started_at != null
+    ? Math.max(0, Number(clock[0].age_min) || 0)
+    : null;
+  const clockMap = String(clock[0]?.map_name || "").trim().toLowerCase();
+  const liveMap = map.trim().toLowerCase();
+  const clockTrusted = Boolean(liveId && clockAge != null && (!liveMap || !clockMap || clockMap === liveMap
+    || /^(russia|europe|northamerica|kavkazi|america)$/i.test(clockMap)));
+  let matchAgeMin = session.matchAgeMin;
+  if (session.mapFresh) {
+    matchAgeMin = session.matchAgeMin;
+  } else if (clockTrusted && clockAge != null && !(session.coldStart && clockAge < 10)) {
+    // Холодный рестарт Node посреди матча — берём возраст из clock, не заново 5 мин паузы.
+    matchAgeMin = clockAge;
+  } else if (!session.coldStart) {
+    matchAgeMin = session.matchAgeMin;
+  } else if (clockTrusted && clockAge != null) {
+    matchAgeMin = clockAge;
+  }
   const ids = roster.map((player) => player.steamId);
   const eloRows = ids.length
     ? await sql.unsafe<Array<{ steam_id: string; rating: number; games: number }>>(
@@ -323,6 +367,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     movesThisMatch: Number(counted[0]?.n) || 0,
     scoreMovesThisMatch: Number(scoreCounted[0]?.n) || 0,
     matchAgeMin,
+    sessionKey: session.sessionKey,
   };
 }
 
@@ -441,8 +486,9 @@ async function run(act: boolean) {
     );
     return "";
   }
-  if (scene.matchId !== watchMatch) {
+  if (scene.matchId !== watchMatch || scene.sessionKey !== watchSession) {
     watchMatch = scene.matchId;
+    watchSession = scene.sessionKey;
     since.count = 0;
     since.tag = 0;
     since.elo = 0;

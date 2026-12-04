@@ -420,4 +420,19 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves.every((move) => move.reason === "side"), true);
 }
 
+{
+  // Старт матча, но 21 vs 44 — не ждём паузу, ровняем людей пачкой.
+  const stacked = [...fill(21, "lonestar", 1, { minutes: 2 }), ...fill(44, "valkyra", 40, { minutes: 2 })];
+  const result = plan(stacked, {
+    startGraceMin: 5,
+    maxMovesPerPass: 4,
+    countGap: 1,
+    severeCount: 3,
+    minPlayers: 4,
+  }, { matchAgeMin: 1 });
+  assert.ok(result.moves.length >= 8, `expected fat pass, got ${result.moves.length}`);
+  assert.equal(result.moves.every((move) => move.reason === "count"), true);
+  assert.equal(result.moves.every((move) => move.to === "lonestar"), true);
+}
+
 console.log("balance-plan: ok");
