@@ -7,7 +7,7 @@ const sides: BalanceSide[] = [
 ];
 
 function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
-  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, ...patch };
+  return { ...BALANCE_DEFAULTS, minPlayers: 4, sustainSec: 0, startGraceMin: 0, ...patch };
 }
 
 function person(index: number, patch: Partial<BalancePlayer> = {}): BalancePlayer {
@@ -38,6 +38,7 @@ function plan(players: BalancePlayer[], patch: Partial<BalanceSettings> = {}, ex
     players,
     scoreCap: 1000,
     movesThisMatch: 0,
+    matchAgeMin: 30,
     held,
     ...extra,
   });
@@ -319,6 +320,28 @@ assert.equal(tagFromName("Волк"), "");
     ],
   });
   assert.equal(result.moves.filter((move) => move.reason === "score").length, 0);
+}
+
+{
+  // Первые минуты матча — никого не трогаем, даже с Manticore.
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = fill(3, "manticore", 40);
+  const result = plan([...home, ...exile], { startGraceMin: 4, maxMovesPerPass: 4, minPlayers: 4 }, {
+    matchAgeMin: 1,
+  });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /только начался|через/);
+}
+
+{
+  // После паузы старта — изгнание снова работает.
+  const home = [...fill(5, "lonestar", 1), ...fill(5, "valkyra", 20)];
+  const exile = fill(3, "manticore", 40);
+  const result = plan([...home, ...exile], { startGraceMin: 4, maxMovesPerPass: 4, minPlayers: 4 }, {
+    matchAgeMin: 5,
+  });
+  assert.equal(result.moves.length, 3);
+  assert.equal(result.moves.every((move) => move.reason === "side"), true);
 }
 
 console.log("balance-plan: ok");

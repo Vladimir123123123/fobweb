@@ -51,6 +51,7 @@ type Scene = {
   players: BalancePlayer[];
   movesThisMatch: number;
   scoreMovesThisMatch: number;
+  matchAgeMin: number;
 };
 
 const since = { count: 0, tag: 0, elo: 0, score: 0 };
@@ -224,17 +225,24 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   }
   const liveId = liveMatchId();
   const clock = liveId
-    ? await sql<Array<{ match_id: string; map_name: string }>>`
-      SELECT match_id, map_name FROM match_clock WHERE match_id = ${liveId}
+    ? await sql<Array<{ match_id: string; map_name: string; started_at: Date | string | null; age_min: number | null }>>`
+      SELECT match_id, map_name, started_at,
+             TIMESTAMPDIFF(MINUTE, started_at, NOW()) AS age_min
+      FROM match_clock WHERE match_id = ${liveId}
     `
-    : await sql<Array<{ match_id: string; map_name: string }>>`
-      SELECT match_id, map_name FROM match_clock
+    : await sql<Array<{ match_id: string; map_name: string; started_at: Date | string | null; age_min: number | null }>>`
+      SELECT match_id, map_name, started_at,
+             TIMESTAMPDIFF(MINUTE, started_at, NOW()) AS age_min
+      FROM match_clock
       WHERE started_at > NOW() - INTERVAL 4 HOUR
       ORDER BY started_at DESC
       LIMIT 1
     `;
   const matchId = liveId || String(clock[0]?.match_id || "");
   const map = String(mapHint || clock[0]?.map_name || "").slice(0, 80);
+  const matchAgeMin = clock[0]?.started_at != null
+    ? Math.max(0, Math.round(Number(clock[0].age_min) || 0))
+    : 999;
   const ids = roster.map((player) => player.steamId);
   const eloRows = ids.length
     ? await sql.unsafe<Array<{ steam_id: string; rating: number; games: number }>>(
@@ -314,6 +322,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     players,
     movesThisMatch: Number(counted[0]?.n) || 0,
     scoreMovesThisMatch: Number(scoreCounted[0]?.n) || 0,
+    matchAgeMin,
   };
 }
 
@@ -454,6 +463,7 @@ async function run(act: boolean) {
     scoreCap: scene.scoreCap,
     movesThisMatch: scene.movesThisMatch,
     scoreMovesThisMatch: scene.scoreMovesThisMatch,
+    matchAgeMin: scene.matchAgeMin,
     held,
   });
   const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";

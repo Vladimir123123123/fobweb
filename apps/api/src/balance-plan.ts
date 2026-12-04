@@ -23,6 +23,8 @@ export type BalanceSettings = {
   sideCap: number;
   /** Допустимый отрыв очков матча (±). Больше — меняем опытных. */
   scoreGap: number;
+  /** Минут после старта матча без переводов — успевают загрузиться и закупиться. */
+  startGraceMin: number;
   sustainSec: number;
   eloGap: number;
   newGraceMin: number;
@@ -46,11 +48,12 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   countGap: 1,
   sideCap: 50,
   scoreGap: 20,
+  startGraceMin: 4,
   sustainSec: 20,
   eloGap: 50,
   newGraceMin: 8,
   cooldownMin: 15,
-  maxMovesPerPass: 10,
+  maxMovesPerPass: 4,
   maxMovesPerMatch: 80,
   tagSplitAt: 8,
   smallTagMax: 6,
@@ -152,6 +155,7 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     countGap: clampInt(body.countGap, 0, 40, base.countGap),
     sideCap: clampInt(body.sideCap, 8, 64, base.sideCap),
     scoreGap: clampInt(body.scoreGap, 5, 500, base.scoreGap),
+    startGraceMin: clampInt(body.startGraceMin, 0, 30, base.startGraceMin),
     sustainSec: clampInt(body.sustainSec, 0, 600, base.sustainSec),
     eloGap: clampInt(body.eloGap, 10, 400, base.eloGap),
     newGraceMin: clampInt(body.newGraceMin, 0, 60, base.newGraceMin),
@@ -202,6 +206,8 @@ export function planBalance(input: {
   movesThisMatch: number;
   /** Уже сделанные в этом матче переводы reason=score (включая встречные). */
   scoreMovesThisMatch?: number;
+  /** Сколько минут идёт матч (по match_clock). */
+  matchAgeMin?: number;
   held: { count: number; tag: number; elo: number };
 }): BalancePlan {
   const settings = input.settings;
@@ -216,6 +222,11 @@ export function planBalance(input: {
   const onPlayable = players.filter((player) => playableKeys.has(player.side));
   const exilePool = players.filter((player) => factionKeys.has(player.side) && !playableKeys.has(player.side));
   if (onPlayable.length + exilePool.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
+  const matchAge = Math.max(0, Number(input.matchAgeMin) || 0);
+  if (settings.startGraceMin > 0 && matchAge < settings.startGraceMin) {
+    const left = Math.max(1, Math.ceil(settings.startGraceMin - matchAge));
+    return empty(`Матч только начался, переводы через ${left} мин — успейте загрузиться.`);
+  }
   const scores = sides.map((side) => side.score);
   const lead = spread(scores);
   const freezeBalance = (settings.skipLead > 0 && lead >= settings.skipLead)
