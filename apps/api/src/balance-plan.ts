@@ -6,6 +6,7 @@
  * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
  * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
  * взамен более слабого с отстающей — людей ±countGap не ломаем.
+ * Обмен по счёту уважает кулдаун (закуп), не чаще 1 пары за проход и не больше «ступеней» отрыва за матч.
  * Новичок текущего матча не едет «просто так»: только крупный разрыв по людям, по ELO/счёту или дележ тега.
  */
 
@@ -199,6 +200,8 @@ export function planBalance(input: {
   players: BalancePlayer[];
   scoreCap: number;
   movesThisMatch: number;
+  /** Уже сделанные в этом матче переводы reason=score (включая встречные). */
+  scoreMovesThisMatch?: number;
   held: { count: number; tag: number; elo: number };
 }): BalancePlan {
   const settings = input.settings;
@@ -246,15 +249,12 @@ export function planBalance(input: {
     if (reason === "side") return true;
     // Выравнивание по людям важнее кулдауна/новичков, иначе перепад 24/20 зависает.
     if (reason === "count" && gaps.count > settings.countGap) return true;
-    // Отрыв по очкам — тоже срочно: меняем опытных, даже если недавно трогали.
-    if (reason === "score" && lead > settings.scoreGap) {
-      if (player.games <= 0) return false;
-      return true;
-    }
+    // По счёту кулдаун обязателен: иначе после закупа снова кидает и человек теряет деньги.
     if (player.cooled) return false;
     if ((reason === "elo" || reason === "score") && player.games <= 0) return false;
     if (player.minutes >= settings.newGraceMin) return true;
     if (reason === "elo" && gaps.elo >= settings.severeElo) return true;
+    if (reason === "score" && lead > settings.scoreGap) return true;
     if (reason === "tag") return true;
     return false;
   }
@@ -432,12 +432,15 @@ export function planBalance(input: {
     const ranked = [...sides].sort((left, right) => right.score - left.score || left.key.localeCompare(right.key));
     const winning = ranked[0];
     const losing = ranked[ranked.length - 1];
-    if (winning && losing && winning.key !== losing.key && on(losing.key).length < settings.sideCap) {
-      // Сколько обменов: грубо 1 обмен на каждые ~scoreGap очков отрыва, но не больше бюджета.
-      const swapsWanted = Math.min(
-        Math.floor(budget / 2),
-        Math.max(1, Math.ceil((lead - settings.scoreGap) / settings.scoreGap)),
-      );
+    // Ступени отрыва: на каждые +scoreGap сверх допуска — ещё одна пара за весь матч.
+    // Счёт от обменов не падает, поэтому без лимита тех же людей крутит снова и снова.
+    const scoreMovesDone = Math.max(0, Math.round(input.scoreMovesThisMatch ?? 0));
+    const swapsDone = Math.floor(scoreMovesDone / 2);
+    const swapsForLead = Math.max(1, Math.ceil((lead - settings.scoreGap) / settings.scoreGap));
+    const swapsLeft = Math.max(0, swapsForLead - swapsDone);
+    if (winning && losing && winning.key !== losing.key && on(losing.key).length < settings.sideCap && swapsLeft > 0) {
+      // Не больше одной пары за проход — успевают закупиться, кулдаун успевает записаться.
+      const swapsWanted = Math.min(1, Math.floor(budget / 2), swapsLeft);
       let swaps = 0;
       while (swaps < swapsWanted && budget >= 2) {
         if (countGapNow() > settings.countGap + 1) break;
@@ -455,6 +458,8 @@ export function planBalance(input: {
       if (!swaps && !waited) {
         waited = `По очкам отрыв ${lead}, но обмен опытом сейчас не сходится.`;
       }
+    } else if (needScore && swapsLeft <= 0 && !waited && !moves.length) {
+      waited = `По очкам отрыв ${lead}, обмен опытом на эту ступень уже сделан.`;
     }
   } else if (needScore && !waited && !moves.length) {
     waited = `По очкам отрыв ${lead}, ждём слот на обмен опытом.`;

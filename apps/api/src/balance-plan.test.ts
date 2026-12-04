@@ -249,31 +249,63 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Люди равны, счёт 57 vs 15 → меняем опытных, людей не ломаем.
+  // Люди равны, счёт 57 vs 15 → одна пара за проход, людей не ломаем.
   const strong = [1600, 1500, 1400, 1300, 1200, 1100].map((elo, index) =>
     person(index + 1, { side: "lonestar", elo, games: 20 }),
   );
   const weak = [900, 920, 940, 960, 980, 1000].map((elo, index) =>
     person(index + 20, { side: "valkyra", elo, games: 20 }),
   );
-  const result = plan([...strong, ...weak], { scoreGap: 20, maxMovesPerPass: 6 }, {
+  const result = plan([...strong, ...weak], { scoreGap: 20, eloGap: 500, maxMovesPerPass: 6 }, {
     sides: [
       { key: "lonestar", name: "Lonestar", score: 57 },
       { key: "valkyra", name: "Valkyra", score: 15 },
     ],
   });
-  assert.ok(result.moves.length >= 2);
+  assert.equal(result.moves.length, 2);
   assert.equal(result.moves.every((move) => move.reason === "score"), true);
   assert.equal(result.moves[0].steamId, strong[0].steamId);
   assert.equal(result.moves[0].to, "valkyra");
   assert.equal(result.moves[1].steamId, weak[0].steamId);
   assert.equal(result.moves[1].to, "lonestar");
-  const after = { lonestar: 6, valkyra: 6 };
-  for (const move of result.moves) {
-    after[move.from as "lonestar" | "valkyra"] -= 1;
-    after[move.to as "lonestar" | "valkyra"] += 1;
-  }
-  assert.equal(after.lonestar, after.valkyra);
+}
+
+{
+  // Недавно переведённых по счёту не трогаем — иначе теряют закуп.
+  const strong = [
+    person(1, { side: "lonestar", elo: 1600, games: 20, cooled: true }),
+    person(2, { side: "lonestar", elo: 1500, games: 20 }),
+  ];
+  const weak = [
+    person(20, { side: "valkyra", elo: 900, games: 20, cooled: true }),
+    person(21, { side: "valkyra", elo: 920, games: 20 }),
+  ];
+  const rest = [...fill(4, "lonestar", 3, { elo: 1200, games: 10 }), ...fill(4, "valkyra", 30, { elo: 1000, games: 10 })];
+  const result = plan([...strong, ...weak, ...rest], { scoreGap: 20, eloGap: 500 }, {
+    sides: [
+      { key: "lonestar", name: "Lonestar", score: 79 },
+      { key: "valkyra", name: "Valkyra", score: 15 },
+    ],
+  });
+  assert.equal(result.moves.some((move) => move.steamId === strong[0].steamId || move.steamId === weak[0].steamId), false);
+  assert.equal(result.moves[0]?.steamId, strong[1].steamId);
+  assert.equal(result.moves[1]?.steamId, weak[1].steamId);
+}
+
+{
+  // Ступень отрыва уже закрыта обменами в этом матче — повторно не крутим.
+  const strong = fill(6, "lonestar", 1, { elo: 1500, games: 20 });
+  const weak = fill(6, "valkyra", 20, { elo: 900, games: 20 });
+  const result = plan([...strong, ...weak], { scoreGap: 20, eloGap: 9999 }, {
+    sides: [
+      { key: "lonestar", name: "Lonestar", score: 57 },
+      { key: "valkyra", name: "Valkyra", score: 15 },
+    ],
+    scoreMovesThisMatch: 4,
+  });
+  assert.equal(result.moves.length, 0);
+  assert.equal(result.moves.filter((move) => move.reason === "score").length, 0);
+  assert.match(result.note, /ступень|уже/);
 }
 
 {

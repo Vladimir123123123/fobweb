@@ -50,6 +50,7 @@ type Scene = {
   sides: BalanceSide[];
   players: BalancePlayer[];
   movesThisMatch: number;
+  scoreMovesThisMatch: number;
 };
 
 const since = { count: 0, tag: 0, elo: 0, score: 0 };
@@ -295,6 +296,12 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
       WHERE match_id = ${matchId} AND ok = 1 AND reason IN ('count', 'tag', 'elo', 'side', 'score')
     `
     : [{ n: 0 }];
+  const scoreCounted = matchId
+    ? await sql<{ n: number }[]>`
+      SELECT CAST(COUNT(*) AS SIGNED) AS n FROM balance_log
+      WHERE match_id = ${matchId} AND ok = 1 AND reason = 'score'
+    `
+    : [{ n: 0 }];
   return {
     settings,
     matchId,
@@ -306,6 +313,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     sides,
     players,
     movesThisMatch: Number(counted[0]?.n) || 0,
+    scoreMovesThisMatch: Number(scoreCounted[0]?.n) || 0,
   };
 }
 
@@ -445,6 +453,7 @@ async function run(act: boolean) {
     players: scene.players,
     scoreCap: scene.scoreCap,
     movesThisMatch: scene.movesThisMatch,
+    scoreMovesThisMatch: scene.scoreMovesThisMatch,
     held,
   });
   const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";
