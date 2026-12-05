@@ -14,7 +14,7 @@ const env = Object.fromEntries(
 const next = {
   enabled: true,
   playable: ["lonestar", "valkyra"],
-  minPlayers: 0,
+  minPlayers: 20,
   countGap: 1,
   sideCap: 50,
   scoreGap: 20,

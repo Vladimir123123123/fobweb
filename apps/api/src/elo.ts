@@ -297,8 +297,8 @@ export async function recomputeAllElo() {
 
 export async function ensureEloBootstrap() {
   await ensureTables();
-  // v6: полный пересчёт после добора игроков без server_combat (Nightwatch-only).
-  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v6', '1')`;
+  // v7: выкинули «суточные» mega-match (один matchId на все карты) из win/loss.
+  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v7', '1')`;
   if (!mark.length) return 0;
   return recomputeAllElo();
 }

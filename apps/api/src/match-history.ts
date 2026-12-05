@@ -1,6 +1,13 @@
 import { config } from "./config.js";
 import { sql } from "./db.js";
-import { matchResult, playMinutesOf, MIN_PLAY_MINUTES } from "./match-rules.js";
+import {
+  factionAfterLateAb,
+  matchResult,
+  playMinutesOf,
+  shouldRotateMatchSegment,
+  LATE_AB_RESULT_MIN,
+  MIN_PLAY_MINUTES,
+} from "./match-rules.js";
 import { knownPlayer } from "./roster-cache.js";
 import { cleanSide, sideKeyOf, type SideKey } from "./sides.js";
 
@@ -191,45 +198,128 @@ async function touchPresence(matchId: string, steamId: string, name: string, at:
   `;
 }
 
-// ───── Кто сейчас в матче: список игроков с сервера, а не только события входа ─────
-let currentMatch = "";
+// ───── Сегмент матча: игра часто сутки держит один matchId на всех картах ─────
+type MatchSegment = {
+  key: string;
+  gameId: string;
+  map: string;
+  startedAt: number;
+  lastMaxScore: number;
+};
 
-export function liveMatchId() {
-  return currentMatch;
-}
+let segment: MatchSegment | null = null;
 const finished: string[] = [];
 const tracked = new Map<string, string>();
+let rotateBusy = Promise.resolve();
+
+export function liveMatchId() {
+  return segment?.key || "";
+}
+
+export function liveGameMatchId() {
+  return segment?.gameId || "";
+}
 
 const THEATER_MAP = /^(russia|europe|northamerica|kavkazi|america|—|-)$/i;
 
-/** Карта/имя с RCON /v1/status — у фида часто только театр (Russia), у RCON Zestafona. */
-export async function noteLiveMatch(live: { map?: string; name?: string } | null) {
-  if (!currentMatch || !live) return;
-  const map = text(live.map, 80);
-  const server = text(live.name, 80);
-  if (!map && !server) return;
-  if (map && THEATER_MAP.test(map)) {
-    if (server) {
+function segmentKeyFor(gameId: string, startedAt: number) {
+  const head = (gameId || "nogame").slice(0, 48);
+  return `${head}:${startedAt}`.slice(0, 80);
+}
+
+async function sealOpenPresence(matchId: string, at: Date) {
+  await sql`
+    UPDATE match_presence
+    SET left_at = ${at}
+    WHERE match_id = ${matchId} AND left_at IS NULL
+  `;
+}
+
+/** Закрыть текущий сегмент и открыть новый при смене карты / обнулении счёта / новом gameId. */
+export async function syncMatchSegment(input: {
+  gameId?: string;
+  map?: string;
+  serverName?: string;
+  scores?: number[];
+  at?: Date;
+}) {
+  const run = async () => {
+    const at = input.at ?? new Date();
+    const gameId = text(input.gameId, 80) || segment?.gameId || "";
+    const rawMap = text(input.map, 80);
+    const theater = Boolean(rawMap && THEATER_MAP.test(rawMap));
+    const map = (!theater && rawMap) || segment?.map || (!theater ? rawMap : "") || "unknown";
+    const scores = (input.scores || []).filter((value) => Number.isFinite(value));
+    const maxScore = scores.length ? Math.max(...scores) : 0;
+    const rotate = shouldRotateMatchSegment({
+      hasSegment: Boolean(segment),
+      segmentGameId: segment?.gameId || "",
+      segmentMap: segment?.map || "",
+      lastMaxScore: segment?.lastMaxScore || 0,
+      gameId,
+      map: theater ? (segment?.map || "") : rawMap,
+      maxScore,
+      theater,
+    });
+    if (segment && rotate && !finished.includes(segment.key)) {
+      await sealOpenPresence(segment.key, at);
+      await closeAndMark(
+        { matchId: segment.key, gameMatchId: segment.gameId, type: "match_ended", mapName: segment.map },
+        text(input.serverName, 80),
+        at,
+      );
+      segment = null;
+      tracked.clear();
+    }
+    if (!segment) {
+      if (!gameId && !rawMap && !scores.length) return null;
+      const startedAt = at.getTime();
+      segment = {
+        key: segmentKeyFor(gameId || "live", startedAt),
+        gameId,
+        map: map || "unknown",
+        startedAt,
+        lastMaxScore: maxScore,
+      };
+      await rememberClock(segment.key, segment.map, text(input.serverName, 80), "MatchState.InProgress", at);
+      return segment;
+    }
+    segment.lastMaxScore = Math.max(segment.lastMaxScore, maxScore);
+    if (rawMap && !theater) segment.map = rawMap;
+    if (gameId) segment.gameId = gameId;
+    const server = text(input.serverName, 80);
+    const clockMap = rawMap && !theater ? rawMap : "";
+    if (clockMap || server) {
       await sql`
         UPDATE match_clock
-        SET server_name = IF(${server} = '', server_name, ${server})
-        WHERE match_id = ${currentMatch}
+        SET map_name = IF(${clockMap} = '', map_name, ${clockMap}),
+            server_name = IF(${server} = '', server_name, ${server})
+        WHERE match_id = ${segment.key}
       `;
     }
-    return;
-  }
-  await sql`
-    UPDATE match_clock
-    SET map_name = IF(${map} = '', map_name, ${map}),
-        server_name = IF(${server} = '', server_name, ${server})
-    WHERE match_id = ${currentMatch}
-  `;
+    return segment;
+  };
+  const wait = rotateBusy.then(run, run);
+  rotateBusy = wait.then(() => undefined, () => undefined);
+  return wait;
+}
+
+/** Карта/имя с RCON /v1/status — у фида часто только театр (Russia), у RCON Zestafona. */
+export async function noteLiveMatch(live: { map?: string; name?: string; factions?: Array<{ name: string; score: number }> } | null) {
+  if (!live) return;
+  const scores = (live.factions || []).map((row) => Number(row.score) || 0);
+  await syncMatchSegment({
+    gameId: segment?.gameId || "",
+    map: live.map,
+    serverName: live.name,
+    scores,
+  });
 }
 
 /** Каждый опрос ростера записывает, кто в каком матче и за какую сторону играет. */
 export async function trackRoster(players: Array<{ steamId: string; name?: string; faction?: string }>) {
-  if (!currentMatch) return;
-  const matchId = currentMatch;
+  if (!segment) return;
+  const matchId = segment.key;
   if (tracked.size > 5000) tracked.clear();
   for (const player of players) {
     const steamId = steam(player.steamId);
@@ -246,6 +336,7 @@ export async function trackRoster(players: Array<{ steamId: string; name?: strin
       ON DUPLICATE KEY UPDATE
         name = IF(VALUES(name) = '', name, VALUES(name)),
         faction = VALUES(faction),
+        left_at = NULL,
         first_seen = COALESCE(first_seen, VALUES(first_seen))
     `;
   }
@@ -276,8 +367,9 @@ type KillAgg = {
 };
 
 async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | null) {
-  const matchId = text(event.matchId, 80) || currentMatch;
+  const matchId = text(event.matchId, 80) || segment?.key || "";
   if (!matchId) return;
+  const gameId = text(event.gameMatchId, 80) || segment?.gameId || matchId;
   let winner = declaredWinner(event) || scoreWinner();
   const mapName = mapLabel(text(event.mapName, 80));
   const clock = await sql<Array<{ map_name: string; server_name: string; started_at: unknown }>>`
@@ -296,9 +388,16 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
   const present = await sql<Array<{ steam_id: string; name: string; faction: string; left_at: unknown; first_seen: unknown }>>`
     SELECT steam_id, name, faction, left_at, first_seen FROM match_presence WHERE match_id = ${matchId}
   `;
+  // Киллы в фиде часто с «суточным» game matchId — режем окном сегмента.
+  const killIds = [...new Set([matchId, gameId].filter(Boolean))];
+  const killMarks = killIds.map(() => "?").join(", ");
+  const killWindow = started && endedAt
+    ? "AND COALESCE(killed_at, received_at) BETWEEN ? AND ?"
+    : "";
+  const killParams = killWindow ? [...killIds, started, endedAt] : [...killIds];
   // Агрегация в SQL — иначе 10k+ киллов вешают закрытие матча.
-  let killStats = await sql<KillAgg[]>`
-    SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
+  let killStats = await sql.unsafe(
+    `SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
       SELECT killer_steam AS steam_id,
              MAX(killer_name) AS name,
              SUM(suicide = 0) AS kills,
@@ -307,7 +406,8 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
              SUM(suicide = 0 AND teamkill = 1) AS teamkills,
              SUBSTRING_INDEX(GROUP_CONCAT(IF(suicide = 0 AND weapon <> '', weapon, NULL) ORDER BY 1 DESC SEPARATOR ','), ',', 1) AS weapon
       FROM server_kills
-      WHERE match_id = ${matchId} AND killer_steam REGEXP '^[0-9]{17}$'
+      WHERE match_id IN (${killMarks}) AND killer_steam REGEXP '^[0-9]{17}$'
+        ${killWindow}
       GROUP BY killer_steam
       UNION ALL
       SELECT victim_steam AS steam_id,
@@ -318,10 +418,12 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
              0 AS teamkills,
              '' AS weapon
       FROM server_kills
-      WHERE match_id = ${matchId} AND victim_steam REGEXP '^[0-9]{17}$'
+      WHERE match_id IN (${killMarks}) AND victim_steam REGEXP '^[0-9]{17}$'
+        ${killWindow}
       GROUP BY victim_steam
-    ) parts
-  `;
+    ) parts`,
+    killParams,
+  ) as KillAgg[];
   if (!killStats.length && started && endedAt) {
     killStats = await sql<KillAgg[]>`
       SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
@@ -432,6 +534,25 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
     );
   }
   const season = config.season;
+  const lateSince = endedAt ? new Date(endedAt.getTime() - LATE_AB_RESULT_MIN * 60 * 1000) : null;
+  const lateMoves = new Map<string, { from: string; to: string }>();
+  if (lateSince && endedAt && ranked.length) {
+    const ids = ranked.map((person) => person.steamId);
+    const marks = ids.map(() => "?").join(", ");
+    const moveRows = await sql.unsafe(
+      `SELECT steam_id, from_faction, to_faction
+       FROM balance_log
+       WHERE ok = 1
+         AND created_at BETWEEN ? AND ?
+         AND steam_id IN (${marks})
+         AND (match_id = ? OR match_id = ? OR match_id = '')
+       ORDER BY id ASC`,
+      [lateSince, endedAt, ...ids, matchId, gameId],
+    ) as Array<{ steam_id: string; from_faction: string; to_faction: string }>;
+    for (const row of moveRows) {
+      lateMoves.set(row.steam_id, { from: String(row.from_faction || ""), to: String(row.to_faction || "") });
+    }
+  }
   const values: unknown[] = [];
   const placeholders: string[] = [];
   ranked.forEach((person, index) => {
@@ -444,7 +565,8 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
       }
     }
     const played = person.playMinutes ?? minutes;
-    const result = matchResult(person.faction, winner, person.left, played);
+    const side = factionAfterLateAb(person.faction, winner, lateMoves.get(person.steamId) || null);
+    const result = matchResult(side, winner, person.left, played);
     placeholders.push("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     values.push(
       person.steamId,
@@ -453,7 +575,7 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
       server,
       map,
       played,
-      person.faction,
+      side || person.faction,
       result,
       index + 1,
       field,
@@ -519,14 +641,14 @@ export async function feedSamples() {
 function markFinished(matchId: string) {
   if (!matchId) return;
   if (!finished.includes(matchId)) finished.push(matchId);
-  while (finished.length > 40) finished.shift();
-  if (currentMatch === matchId) currentMatch = "";
+  while (finished.length > 80) finished.shift();
+  if (segment?.key === matchId) segment = null;
   matchAnchors.delete(matchId);
   forgetScores();
 }
 
 async function closeAndMark(event: FeedEvent, serverName: string, endedAt: Date | null) {
-  const matchId = text(event.matchId, 80) || currentMatch;
+  const matchId = text(event.matchId, 80) || segment?.key || "";
   if (!matchId || finished.includes(matchId)) return;
   await closeMatch({ ...event, matchId }, serverName, endedAt ?? new Date());
   markFinished(matchId);
@@ -542,28 +664,39 @@ export async function absorbFeed(body: unknown) {
   for (const item of events) {
     if (!item || typeof item !== "object") continue;
     const event = item as FeedEvent;
-    const matchId = text(event.matchId, 80);
-    const at = wallTime(matchId, event.eventTime) ?? when(event.eventTime);
+    const gameId = text(event.matchId, 80);
+    const at = wallTime(gameId, event.eventTime) ?? when(event.eventTime);
     await keepSample(event).catch(() => undefined);
-    // Смена matchId без match_ended — закрываем предыдущий, иначе presence раздувается до сотен.
-    if (
-      matchId
-      && currentMatch
-      && matchId !== currentMatch
-      && event.type !== "match_ended"
-      && !finished.includes(currentMatch)
-    ) {
-      await closeAndMark({ matchId: currentMatch, type: "match_ended" }, serverName, at ?? new Date());
+    if (event.type === "match_ended" && gameId) {
+      // Закрываем сегмент этого gameId (не «суточный» UUID как ключ истории).
+      if (segment && (segment.gameId === gameId || segment.key === gameId)) {
+        await sealOpenPresence(segment.key, at ?? new Date());
+        await closeAndMark(
+          { ...event, matchId: segment.key, gameMatchId: segment.gameId, mapName: segment.map },
+          serverName,
+          at ?? new Date(),
+        );
+      } else if (!finished.includes(gameId)) {
+        await closeAndMark({ ...event, matchId: gameId, gameMatchId: gameId }, serverName, at ?? new Date());
+      }
+      continue;
     }
-    if (matchId && event.type !== "match_ended" && !finished.includes(matchId)) currentMatch = matchId;
-    if (event.type === "match_state" && matchId) {
-      await rememberClock(matchId, mapLabel(text(event.mapName, 80)), serverName, text(event.state, 40), at);
-    } else if ((event.type === "player_joined" || event.type === "player_left") && matchId) {
+    if (gameId) {
+      const mapName = mapLabel(text(event.mapName, 80));
+      await syncMatchSegment({
+        gameId,
+        map: mapName,
+        serverName,
+        at: at ?? new Date(),
+      });
+    }
+    const presenceId = segment?.key || "";
+    if (event.type === "match_state" && presenceId) {
+      await rememberClock(presenceId, mapLabel(text(event.mapName, 80)), serverName, text(event.state, 40), at);
+    } else if ((event.type === "player_joined" || event.type === "player_left") && presenceId) {
       const steamId = steam(event.playerSteamId);
       if (!steamId) continue;
-      await touchPresence(matchId, steamId, text(event.playerName, 80), at, event.type === "player_left");
-    } else if (event.type === "match_ended") {
-      await closeAndMark(event, serverName, at ?? new Date());
+      await touchPresence(presenceId, steamId, text(event.playerName, 80), at, event.type === "player_left");
     }
   }
 }
@@ -591,8 +724,13 @@ export async function forceCloseMatch(matchId: string, endedAt: Date | null = nu
 /** Догоняем матчи, у которых есть киллы, но нет нормальной записи в played_matches. */
 export async function reconcileOpenMatches() {
   const staleMs = 25 * 60 * 1000;
-  if (currentMatch && lastFeedAt > 0 && Date.now() - lastFeedAt > staleMs && !finished.includes(currentMatch)) {
-    await closeAndMark({ matchId: currentMatch, type: "match_ended" }, "", new Date());
+  if (segment && lastFeedAt > 0 && Date.now() - lastFeedAt > staleMs && !finished.includes(segment.key)) {
+    await sealOpenPresence(segment.key, new Date());
+    await closeAndMark(
+      { matchId: segment.key, gameMatchId: segment.gameId, type: "match_ended", mapName: segment.map },
+      "",
+      new Date(),
+    );
   }
   const rows = await sql<Array<{ match_id: string; last_at: Date | null }>>`
     SELECT k.match_id AS match_id, MAX(COALESCE(
@@ -611,7 +749,7 @@ export async function reconcileOpenMatches() {
   let closed = 0;
   for (const row of rows) {
     const matchId = text(row.match_id, 80);
-    if (!matchId || finished.includes(matchId) || matchId === currentMatch) continue;
+    if (!matchId || finished.includes(matchId) || matchId === segment?.key || matchId === segment?.gameId) continue;
     const lastAt = when(row.last_at) ?? new Date();
     // Не трогаем совсем свежий матч — ещё может идти.
     if (Date.now() - lastAt.getTime() < staleMs) continue;

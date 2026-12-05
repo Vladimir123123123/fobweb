@@ -3,7 +3,7 @@ import { sql } from "./db.js";
 import { creditSeed } from "./shop.js";
 import { recentKills } from "./kill-feed.js";
 import { rememberRoster } from "./roster-cache.js";
-import { noteScores, trackRoster } from "./match-history.js";
+import { noteScores } from "./match-history.js";
 import { cleanSide, sideKeyOf } from "./sides.js";
 import { liveServer } from "./server-live.js";
 import { steamProfile, wardogsHours } from "./steam.js";
@@ -135,7 +135,11 @@ export function rememberLive(
   };
   rememberRoster(players);
   noteScores(factions);
-  void trackRoster(players).catch(() => undefined);
+  void (async () => {
+    const { noteLiveMatch, trackRoster: track } = await import("./match-history.js");
+    await noteLiveMatch({ map, name: "", factions });
+    await track(players);
+  })().catch(() => undefined);
   noteKills(players);
   void refreshHours(players.map((player) => player.steamId));
   if (!config.rconHost || !config.rconPassword) void notePresence(players.map((player) => player.steamId));
@@ -310,12 +314,12 @@ export async function ingestCombat(): Promise<number> {
   const players = await roster();
   lastRoster = players;
   rememberRoster(players);
-  void trackRoster(players).catch(() => undefined);
   void liveServer().then(async (live) => {
     if (!live) return;
     noteScores(live.factions);
-    const { noteLiveMatch } = await import("./match-history.js");
-    await noteLiveMatch({ map: live.map, name: live.name });
+    const { noteLiveMatch, trackRoster: track } = await import("./match-history.js");
+    await noteLiveMatch({ map: live.map, name: live.name, factions: live.factions });
+    await track(players);
   }).catch(() => undefined);
   noteKills(players);
   try {
