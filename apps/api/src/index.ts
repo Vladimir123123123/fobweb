@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import https from "node:https";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { config } from "./config.js";
@@ -15,7 +15,6 @@ import { acceptFeed, feedAuthorized, recentKills } from "./kill-feed.js";
 import { fightSnapshot, ingestCombat, reconcileCombat, rememberLive, squadActivity } from "./server-combat.js";
 import { balanceBoard, balanceDone, balanceOffer, balanceTick, saveBalanceSettings } from "./balance.js";
 import { liveServer } from "./server-live.js";
-import { VIP_ROSTER } from "./vip-roster.js";
 import { ackQuestAlerts, adminQuestBoard, botQuestBoard, claimQuest, insertQuest, pendingQuestAlerts, publicQuests, questInput, removeQuest, rewardPing, saveQuest, startQuest, startQuestByDiscord } from "./quests.js";
 import { applyDiscordActivity, applyDiscordActivityBatch, backfillDiscordActivity, communityByDiscord, creditServerTag } from "./discord-activity.js";
 import { clearDiscordLink, confirmDiscordLink, denyDiscordLink, discordLinkState, failDiscordLink, markDiscordDm, pendingDiscordLinks, startDiscordLink } from "./discord-link.js";
@@ -107,7 +106,7 @@ const SORTS: Record<string, string> = {
   kd: "server_kd",
 };
 
-const PUBLIC_EVENTS = new Set(["page_view", "discord_click", "share_build", "squad_banner_click", "search_land"]);
+const PUBLIC_EVENTS = new Set(["page_view", "discord_click", "share_build", "squad_banner_click", "search_land", "vip_click"]);
 const PROFILE_ACCENTS = new Set(["orange", "gold", "blue", "red", "green"]);
 const hits = new Map<string, { n: number; at: number }>();
 const boardCache = createSwr<{ players: Array<Record<string, unknown>>; total: number }>(20_000, 70_000, 64);
@@ -475,13 +474,18 @@ function primaryClassOf(snap: Record<string, unknown> | null | undefined) {
   return peak > 0 ? best : null;
 }
 
+function safeEqual(left: string, right: string) {
+  if (!left || !right) return false;
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function botAuthorized(request: FastifyRequest) {
   const key = String(request.headers["x-bot-key"] ?? "");
   if (!key) return false;
-  if (config.botKey && key === config.botKey) return true;
-  // Пока BOT_API_KEY не прописан на хосте — достаточно SESSION_SECRET (тот же .env).
-  if (key === config.sessionSecret) return true;
-  return false;
+  // Только выделенный ключ бота. SESSION_SECRET и SYNC_INGEST_KEY сюда не подходят.
+  return safeEqual(key, config.botKey);
 }
 
 async function latestSnapshot(steamId: string) {
@@ -596,11 +600,19 @@ async function ensureCareer(steamId: string) {
 
 async function upsertBotUser(steamId: string, discordId: string, discordName: string) {
   const profile = await steamProfile(steamId);
+  // Один Discord не может быть привязан к двум Steam-профилям.
+  let taken = false;
+  if (discordId) {
+    const owner = await sql<Array<{ steam_id: string }>>`
+      SELECT steam_id FROM users WHERE discord_id = ${discordId} AND steam_id <> ${steamId} LIMIT 1
+    `;
+    taken = owner.length > 0;
+  }
   await sql`
     INSERT INTO users (steam_id, persona, avatar, country, cis_opt_in, hide_leaderboard, discord_id, discord_name, last_login_at)
     VALUES (
       ${steamId}, ${profile.persona}, ${profile.avatar}, ${profile.country},
-      1, 0, ${discordId || null}, ${discordName || null}, NOW()
+      1, 0, ${taken ? null : discordId || null}, ${taken ? null : discordName || null}, NOW()
     )
     ON DUPLICATE KEY UPDATE
       persona = COALESCE(VALUES(persona), persona),
@@ -612,6 +624,7 @@ async function upsertBotUser(steamId: string, discordId: string, discordName: st
       discord_name = COALESCE(VALUES(discord_name), discord_name),
       last_login_at = NOW()
   `;
+  return { taken };
 }
 
 async function botPlayerPayload(steamId: string) {
@@ -1484,7 +1497,8 @@ app.post("/api/bot/link", async (request, reply) => {
   if (!/^\d{17}$/.test(steamId) || !/^\d{5,32}$/.test(discordId)) {
     return reply.code(400).send({ error: "bad_request" });
   }
-  await upsertBotUser(steamId, discordId, discordName);
+  const link = await upsertBotUser(steamId, discordId, discordName);
+  if (link.taken) return reply.code(409).send({ error: "discord_taken" });
   const wantPull = body?.pull !== false;
   const pulled = wantPull ? await ensureCareer(steamId) : false;
   const payload = await botPlayerPayload(steamId);
@@ -1588,14 +1602,22 @@ function cleanVips(value: unknown) {
   }).slice(0, 80);
 }
 
+/** Ростер VIP приходит от бота (/api/bot/side). Истёкшие даты на сайт не попадают. */
 function mergeVips(stored: Array<{ name: string; kind: string; until: string; steamId?: string }>) {
+  const today = new Date().toISOString().slice(0, 10);
   const keyOf = (row: { name: string; steamId?: string }) => (row.steamId ? row.steamId : row.name.toLowerCase());
-  const merged = new Map(VIP_ROSTER.map((row) => [keyOf(row), row]));
+  const merged = new Map<string, { name: string; steamId: string; kind: string; until: string }>();
   for (const row of stored) {
-    const key = keyOf(row);
-    if (!merged.has(key)) merged.set(key, { name: row.name, steamId: row.steamId || "", kind: row.kind === "clanvip" ? "clanvip" : "vip", until: row.until });
+    if (!row.name) continue;
+    if (row.until && /^\d{4}-\d{2}-\d{2}$/.test(row.until) && row.until < today) continue;
+    merged.set(keyOf(row), {
+      name: row.name,
+      steamId: row.steamId || "",
+      kind: row.kind === "clanvip" ? "clanvip" : "vip",
+      until: row.until,
+    });
   }
-  return [...merged.values()];
+  return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
 app.get("/api/side", async () => {
@@ -2625,7 +2647,7 @@ app.post("/api/quests/:id/start", async (request, reply) => {
   if (!Number.isInteger(id) || id < 1) return notFound(reply);
   const result = await startQuest(steamId, id);
   if (result.error) {
-    return reply.code(409).send({ error: result.error, retryIn: result.retryIn ?? 0 });
+    return reply.code(409).send({ error: result.error, retryIn: (result as { retryIn?: number }).retryIn ?? 0 });
   }
   return publicQuests(steamId);
 });
@@ -2720,7 +2742,7 @@ app.post("/api/bot/quests/:id/start", async (request, reply) => {
   if (!Number.isInteger(id) || id < 1 || !/^\d{8,20}$/.test(discordId)) return reply.code(400).send({ error: "bad_request" });
   const result = await startQuestByDiscord(discordId, id);
   if (result.error) {
-    return reply.code(409).send({ error: result.error, retryIn: result.retryIn ?? 0 });
+    return reply.code(409).send({ error: result.error, retryIn: (result as { retryIn?: number }).retryIn ?? 0 });
   }
   return { ok: true };
 });
@@ -2762,6 +2784,119 @@ app.delete("/api/admin/quests/:id", async (request, reply) => {
   if (!(await isAdmin(steamIdOf(request)))) return notFound(reply);
   const id = Number((request.params as { id: string }).id);
   if (!Number.isInteger(id) || id < 1 || !(await removeQuest(id))) return notFound(reply);
+  return { ok: true };
+});
+
+type VipRequestRow = {
+  id: number;
+  steam_id?: string;
+  discord_id?: string;
+  discord_name?: string;
+  persona?: string;
+  kind: string;
+  squad_tag?: string;
+  note?: string;
+  status: string;
+  ticket_channel?: string;
+  detail?: string;
+  created_at?: Date | string;
+};
+
+function vipRequestCard(row: VipRequestRow) {
+  return {
+    id: Number(row.id),
+    steamId: String(row.steam_id || ""),
+    discordId: String(row.discord_id || ""),
+    discordName: String(row.discord_name || ""),
+    persona: String(row.persona || ""),
+    kind: row.kind === "clanvip" ? "clanvip" : "vip",
+    squadTag: String(row.squad_tag || ""),
+    note: String(row.note || ""),
+    status: String(row.status || "pending"),
+    ticketChannel: String(row.ticket_channel || ""),
+    detail: String(row.detail || ""),
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
+  };
+}
+
+/** Заявка на VIP с сайта → бот создаёт тикет в Discord. */
+app.post("/api/vip/request", async (request, reply) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return reply.code(401).send({ error: "steam" });
+  const body = asObject(request.body) ?? {};
+  const kind = body.kind === "clanvip" ? "clanvip" : "vip";
+  const note = text(body.note, 300).replace(/[\u0000-\u001F\u007F]/g, " ");
+  const users = await sql<VipRequestRow[]>`
+    SELECT steam_id, persona, discord_id, discord_name FROM users WHERE steam_id = ${steamId}
+  `;
+  const user = users[0];
+  if (!user) return reply.code(404).send({ error: "not_found" });
+  const discordId = String(user.discord_id || "");
+  if (!/^\d{5,32}$/.test(discordId)) return reply.code(409).send({ error: "discord" });
+  let squadTag = "";
+  if (kind === "clanvip") {
+    const squad = await sql<Array<{ tag: string }>>`
+      SELECT s.tag
+      FROM squad_members m
+      JOIN squads s ON s.id = m.squad_id AND s.status = 'approved'
+      WHERE m.steam_id = ${steamId} AND m.status = 'member'
+      LIMIT 1
+    `;
+    squadTag = String(squad[0]?.tag || "").slice(0, 16);
+    if (!squadTag) return reply.code(409).send({ error: "squad" });
+  }
+  // Не плодим тикеты: открытая заявка того же типа возвращается как есть.
+  const open = await sql<VipRequestRow[]>`
+    SELECT * FROM vip_requests
+    WHERE steam_id = ${steamId} AND kind = ${kind} AND status IN ('pending', 'ticket')
+    ORDER BY id DESC LIMIT 1
+  `;
+  if (open[0]) return { ok: true, duplicate: true, request: vipRequestCard(open[0]) };
+  const inserted = await sql`
+    INSERT INTO vip_requests (steam_id, discord_id, discord_name, persona, kind, squad_tag, note)
+    VALUES (${steamId}, ${discordId}, ${text(user.discord_name, 80)}, ${text(user.persona, 80)}, ${kind}, ${squadTag}, ${note})
+  `;
+  const id = Number(inserted[0]?.id ?? 0);
+  await sql`INSERT INTO events (name, steam_id) VALUES ('vip_request', ${steamId})`;
+  const rows = await sql<VipRequestRow[]>`SELECT * FROM vip_requests WHERE id = ${id}`;
+  return { ok: true, duplicate: false, request: rows[0] ? vipRequestCard(rows[0]) : null };
+});
+
+app.get("/api/vip/request", async (request) => {
+  const steamId = steamIdOf(request);
+  if (!steamId) return { request: null };
+  const rows = await sql<VipRequestRow[]>`
+    SELECT * FROM vip_requests WHERE steam_id = ${steamId} ORDER BY id DESC LIMIT 1
+  `;
+  return { request: rows[0] ? vipRequestCard(rows[0]) : null };
+});
+
+app.get("/api/bot/vip-requests", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const rows = await sql<VipRequestRow[]>`
+    SELECT * FROM vip_requests WHERE status = 'pending' ORDER BY id LIMIT 10
+  `;
+  return { requests: rows.map(vipRequestCard) };
+});
+
+app.post("/api/bot/vip-requests/ack", async (request, reply) => {
+  if (!botAuthorized(request)) return notFound(reply);
+  const body = asObject(request.body);
+  const id = Number(body?.id);
+  const status = text(body?.status, 16);
+  const channel = text(body?.channelId, 32);
+  const detail = text(body?.detail, 80);
+  if (!Number.isInteger(id) || id < 1 || !["ticket", "done", "cancel"].includes(status)) {
+    return reply.code(400).send({ error: "bad_request" });
+  }
+  const updated = await sql<{ affected?: number }[]>`
+    UPDATE vip_requests
+    SET status = ${status},
+        ticket_channel = CASE WHEN ${channel} = '' THEN ticket_channel ELSE ${channel} END,
+        detail = ${detail}
+    WHERE id = ${id} AND status IN ('pending', 'ticket')
+  `;
+  if (!updated[0]?.affected) return notFound(reply);
   return { ok: true };
 });
 

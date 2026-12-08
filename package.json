@@ -7,6 +7,8 @@
     "db": "node scripts/ensure-db.mjs",
     "dev:web": "npm run dev -w @wd/web",
     "dev:api": "npm run dev -w @wd/api",
+    "build": "npm run build -w @wd/web",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit",
     "start": "npm run start -w @wd/api"
   },
   "devDependencies": {

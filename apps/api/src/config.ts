@@ -22,7 +22,8 @@ export const config = {
   steamKey: (process.env.STEAM_WEB_API_KEY ?? "").trim(),
   season: process.env.GAME_SEASON || "03",
   syncKey: (process.env.SYNC_INGEST_KEY ?? "").trim(),
-  botKey: (process.env.BOT_API_KEY ?? process.env.SYNC_INGEST_KEY ?? "").trim(),
+  /** Только явный ключ бота. Синхронизация игрового сервера его не заменяет. */
+  botKey: (process.env.BOT_API_KEY ?? "").trim(),
   trackerKey: (process.env.TRACKER_KEY ?? "").trim(),
   trackerClientId: (process.env.TRACKER_CLIENT_ID ?? "").trim(),
   trackerRedirectUri: ((process.env.TRACKER_REDIRECT_URI ?? "").trim()

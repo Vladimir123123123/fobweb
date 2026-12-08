@@ -410,6 +410,24 @@ CREATE TABLE IF NOT EXISTS shop_grants (
   created_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS vip_requests (
+  id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  steam_id varchar(20) NOT NULL,
+  discord_id varchar(32) NOT NULL DEFAULT '',
+  discord_name varchar(80) NOT NULL DEFAULT '',
+  persona varchar(80) NOT NULL DEFAULT '',
+  kind varchar(16) NOT NULL DEFAULT 'vip',
+  squad_tag varchar(16) NOT NULL DEFAULT '',
+  note varchar(300) NOT NULL DEFAULT '',
+  status varchar(16) NOT NULL DEFAULT 'pending',
+  ticket_channel varchar(32) NOT NULL DEFAULT '',
+  detail varchar(80) NOT NULL DEFAULT '',
+  created_at datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  updated_at datetime(3) NOT NULL DEFAULT current_timestamp(3) ON UPDATE current_timestamp(3),
+  KEY vip_requests_status (status, id),
+  KEY vip_requests_steam (steam_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS seed_days (
   steam_id varchar(20) NOT NULL,
   day date NOT NULL,

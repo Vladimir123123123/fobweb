@@ -5,7 +5,7 @@ import { communityRank, LEVEL_CAP, LEVEL_STEP } from "./quests.js";
 export const DISCORD_MESSAGE = { coins: 2, xp: 0.1 } as const;
 export const DISCORD_VOICE = { coins: 3, xp: 0.3 } as const;
 /** Ежедневный бонус за Discord Server Tag нашего сервера. */
-export const SERVER_TAG_COINS = 100;
+export const SERVER_TAG_COINS = 30;
 
 const XP_CAP = LEVEL_CAP * LEVEL_STEP;
 
@@ -82,7 +82,7 @@ export async function applyDiscordActivityBatch(
   return results;
 }
 
-/** +100 очков раз в московский день, если бот подтвердил тег сообщества. */
+/** +30 очков раз в московский день, если бот подтвердил тег сообщества. */
 export async function creditServerTag(discordIds: string[]) {
   const day = moscowDay();
   const results: Array<Record<string, unknown>> = [];

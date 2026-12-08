@@ -158,6 +158,86 @@ document.querySelector("#consent-need")?.addEventListener("click", () => applyCo
 
 paintAccount();
 
+const vipModal = document.querySelector<HTMLDialogElement>("#vip-modal");
+const vipStatus = document.querySelector<HTMLElement>("#vip-status");
+const vipSite = document.querySelector<HTMLButtonElement>("#vip-site");
+type VipMe = { user?: { steam_id?: string } | null; discordLinked?: boolean };
+let vipMe: VipMe | null = null;
+
+function setVipStatus(html: string) {
+  if (vipStatus) vipStatus.innerHTML = html;
+}
+
+async function loadVipMe(): Promise<VipMe | null> {
+  try {
+    const response = await fetch("/api/me");
+    if (!response.ok) return null;
+    return await response.json() as VipMe;
+  } catch {
+    return null;
+  }
+}
+
+document.querySelectorAll<HTMLElement>("[data-vip-open]").forEach((button) => {
+  button.addEventListener("click", () => {
+    track("vip_click");
+    setVipStatus("");
+    vipModal?.showModal();
+    loadVipMe().then((me) => { vipMe = me; });
+  });
+});
+
+vipSite?.addEventListener("click", async () => {
+  const me = vipMe ?? (await loadVipMe());
+  vipMe = me;
+  const next = encodeURIComponent(location.pathname + location.search);
+  if (!me?.user) {
+    location.href = `/auth/steam?next=${next}`;
+    return;
+  }
+  if (!me.discordLinked) {
+    const steam = String(me.user.steam_id || "");
+    setVipStatus(
+      /^\d{17}$/.test(steam)
+        ? `Сначала <a href="/p/?id=${steam}">привяжи Discord в профиле</a> — тикет создаётся от твоего Discord.`
+        : "Сначала привяжи Discord в профиле — тикет создаётся от твоего Discord.",
+    );
+    return;
+  }
+  vipSite.disabled = true;
+  setVipStatus("Создаю заявку…");
+  try {
+    const response = await fetch("/api/vip/request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "vip" }),
+    });
+    const data = await response.json() as { error?: string; duplicate?: boolean; request?: { status?: string } };
+    if (response.status === 401) {
+      location.href = `/auth/steam?next=${next}`;
+      return;
+    }
+    if (!response.ok) {
+      setVipStatus(data.error === "squad"
+        ? "Клановый VIP оформляется в Discord."
+        : data.error === "discord"
+          ? "Сначала привяжи Discord в профиле — тикет создаётся от твоего Discord."
+          : "Не получилось создать заявку. Попробуй ещё раз или напиши в Discord.");
+      return;
+    }
+    const status = String(data.request?.status || "");
+    setVipStatus(
+      data.duplicate || status === "ticket"
+        ? "Заявка уже создана. Тикет в Discord ждёт оплату — чек пришли в него."
+        : "Заявка создана! Бот откроет тикет в Discord в течение минуты — следи за личными сообщениями и каналом тикетов.",
+    );
+  } catch {
+    setVipStatus("Сайт не ответил. Попробуй ещё раз или оформи VIP в Discord.");
+  } finally {
+    vipSite.disabled = false;
+  }
+});
+
 const menu = document.querySelector<HTMLButtonElement>(".menu");
 menu?.addEventListener("click", () => {
   const open = document.body.classList.toggle("nav-open");

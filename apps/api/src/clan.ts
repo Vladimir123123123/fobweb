@@ -1,5 +1,4 @@
 import { sql, type Sql } from "./db.js";
-import { VIP_ROSTER } from "./vip-roster.js";
 
 export type Office = "leader" | "deputy";
 
@@ -280,7 +279,7 @@ export async function enqueueSquadNickBackfill() {
   return { members: rows.length, queued };
 }
 
-/** Носители активных клановых слотов сайта + VIP_ROSTER с [TAG] → роль в Discord. */
+/** Носители активных клановых слотов сайта (squad_slots) → роль в Discord. */
 export async function activeClanSlotHolders() {
   const rows = await sql<
     Array<{ discord_id: string; tag: string; until_at: Date | string; steam_id: string }>
@@ -308,38 +307,7 @@ export async function activeClanSlotHolders() {
     });
   }
 
-  const rosterSteam = [...new Set(VIP_ROSTER.map((row) => row.steamId).filter((id) => /^\d{17}$/.test(id)))];
-  if (rosterSteam.length) {
-    const placeholders = rosterSteam.map(() => "?").join(",");
-    const linked = await sql.unsafe<Array<{ steam_id: string; discord_id: string | null }>>(
-      `SELECT steam_id, discord_id FROM users WHERE steam_id IN (${placeholders})`,
-      rosterSteam,
-    );
-    const discordBySteam = new Map(
-      linked.map((row) => [String(row.steam_id), String(row.discord_id || "")]),
-    );
-    const now = Date.now();
-    for (const card of VIP_ROSTER) {
-      // Только клановый VIP из списка — личный VIP с [TAG] в нике роль клана не получает.
-      if (card.kind !== "clanvip") continue;
-      const tag = tagFromVipName(card.name);
-      if (!tag) continue;
-      const until = endOfUtcDay(card.until);
-      if (!until || until.getTime() <= now) continue;
-      const steamId = String(card.steamId || "");
-      const discordId = discordBySteam.get(steamId) || "";
-      if (!/^\d{17}$/.test(steamId) || !/^\d+$/.test(discordId)) continue;
-      const prev = byDiscord.get(discordId);
-      if (prev && new Date(prev.until).getTime() >= until.getTime()) continue;
-      byDiscord.set(discordId, {
-        discordId,
-        steamId,
-        tag,
-        until: until.toISOString(),
-      });
-    }
-  }
-
+  // Клановые роли выдаются только по реальным слотам squad_slots.
   return [...byDiscord.values()].sort((a, b) => a.tag.localeCompare(b.tag) || a.discordId.localeCompare(b.discordId));
 }
 

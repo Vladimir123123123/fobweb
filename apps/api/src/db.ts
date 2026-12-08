@@ -256,10 +256,43 @@ export async function migrate() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await sql`UPDATE users SET cis_opt_in = 1 WHERE cis_opt_in = 0`;
+  await ensureDiscordUnique();
   if (config.ownerSteamId) {
     await sql`INSERT IGNORE INTO admins (steam_id) VALUES (${config.ownerSteamId})`;
   }
   await ensureKdColumn();
+}
+
+/** Один Discord — один Steam-профиль. Дубли чистим, затем ставим уникальный индекс. */
+async function ensureDiscordUnique() {
+  try {
+    const index = await sql.unsafe<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM information_schema.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'users_discord_unique'`,
+    );
+    if (Number(index[0]?.n)) return;
+    await sql`UPDATE users SET discord_id = NULL WHERE discord_id = ''`;
+    // Оставляем привязку у самого свежего профиля, остальные дубли отвязываем.
+    await sql.unsafe(`
+      UPDATE users u
+      JOIN (
+        SELECT steam_id FROM (
+          SELECT steam_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY discord_id
+                   ORDER BY last_login_at DESC, created_at DESC, steam_id DESC
+                 ) AS n
+          FROM users
+          WHERE discord_id IS NOT NULL AND discord_id <> ''
+        ) ranked
+        WHERE ranked.n > 1
+      ) dup ON dup.steam_id = u.steam_id
+      SET u.discord_id = NULL
+    `);
+    await sql.unsafe(`ALTER TABLE users ADD UNIQUE INDEX users_discord_unique (discord_id)`);
+  } catch (error) {
+    console.error("FOB API: уникальный индекс Discord", error instanceof Error ? error.message : error);
+  }
 }
 
 async function ensureKdColumn() {

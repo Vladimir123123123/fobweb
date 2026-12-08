@@ -52,17 +52,13 @@ export async function ensureShop() {
         price = 5000
     WHERE kind = 'clanvip'
   `;
-  await sql`
-    UPDATE shop_products
-    SET body = ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."},
-        price = 3600
-    WHERE kind = 'vip'
-  `;
+  // Личный VIP больше не продаётся за очки: он оформляется заявкой на сайте
+  // или тикетом в Discord. Строку оставляем скрытой, чтобы старые заказы читались.
+  await sql`UPDATE shop_products SET hidden = 1 WHERE kind = 'vip'`;
   const rows = await sql<Array<{ n: number }>>`SELECT CAST(COUNT(*) AS SIGNED) AS n FROM shop_products`;
   if (Number(rows[0]?.n)) return;
   await sql`
     INSERT INTO shop_products (title, body, price, kind, days, hidden, sort_order) VALUES
-    (${"VIP на 30 дней"}, ${"Роль Ветеран в Discord на 30 дней + VIP-слот. За 500 ₽ в тикете — роль Спонсор, это быстрее, чем копить."}, 3600, ${"vip"}, 30, 0, 1),
     (${"Клановый слот на 30 дней"}, ${"Один слот на 30 дней из казны. Казну пополняют участники. Лидер или зам выдаёт носителя; смена через 24 часа. За рубли — тикет «Клановый VIP» в Discord."}, 5000, ${"clanvip"}, 30, 0, 2)
   `;
 }
@@ -183,7 +179,9 @@ export async function publicShop(steamId: string | null) {
   const settings = await readSettings();
   const products = await sql<ProductRow[]>`
     SELECT id, title, body, price, kind, days, hidden, sort_order
-    FROM shop_products WHERE hidden = 0 AND kind <> 'clanvip' ORDER BY sort_order, id
+    FROM shop_products
+    WHERE hidden = 0 AND kind NOT IN ('vip', 'clanvip')
+    ORDER BY sort_order, id
   `;
   const mine = await wallet(steamId);
   return { signedIn: Boolean(steamId), ...settings, ...mine, statCoins: STAT_REFRESH_COINS, products: products.map(card) };
@@ -197,6 +195,8 @@ export async function buyProduct(steamId: string, productId: number) {
     `;
     const product = products[0];
     if (!product) return { error: "closed" as const };
+    // VIP за очки отключён: оформление только заявкой на сайте или тикетом в Discord.
+    if (product.kind === "vip") return { error: "closed" as const };
     if (product.kind === "clanvip") return { error: "clan" as const };
     const price = Number(product.price);
     const linked = await tx<Array<{ discord_id: string | null }>>`
