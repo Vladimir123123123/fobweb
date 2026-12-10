@@ -172,11 +172,18 @@ import Base from "../layouts/Base.astro";
         weapons?: Array<{ name?: string; kills?: number; headshots?: number }>; winrate?: number | null; winGames?: number; form?: string[];
         careerWinrate?: number | null; careerWins?: number; careerLosses?: number; careerGames?: number;
         elo?: number | null; eloLevel?: number | null; eloGames?: number;
-        history?: Array<{ endedAt?: string | null; server?: string; map?: string; minutes?: number | null; faction?: string; result?: string; place?: number | null; field?: number | null; kills?: number; deaths?: number; assists?: number | null; kd?: number | null; kda?: number | null; headshots?: number; teamkills?: number; weapon?: string }>;
+        history?: Array<{ endedAt?: string | null; server?: string; map?: string; minutes?: number | null; faction?: string; result?: string; place?: number | null; field?: number | null; kills?: number; deaths?: number; assists?: number | null; kd?: number | null; kda?: number | null; headshots?: number; teamkills?: number; weapon?: string; eloDelta?: number | null }>;
         since?: string | null; last?: string | null;
       } | null;
       const resultLabel = (result: string | undefined) => result === "win" ? "Победа" : result === "loss" ? "Поражение" : result === "leave" ? "Досрочный выход" : "—";
       const resultClass = (result: string | undefined) => result === "win" ? "win" : result === "loss" ? "loss" : "";
+      const eloCell = (delta: number | null | undefined) => {
+        if (delta == null || !Number.isFinite(Number(delta))) return `<td>—</td>`;
+        const value = Math.round(Number(delta));
+        const text = value > 0 ? `+${value}` : String(value);
+        const tone = value > 0 ? "win" : value < 0 ? "loss" : "";
+        return `<td class="${tone}">${text}</td>`;
+      };
       // Полная хронология с открытия сервера: победы, поражения и досрочные выходы.
       const matches = (combat?.history ?? []).filter((item) => item.result === "win" || item.result === "loss" || item.result === "leave");
       const matchTotal = Number(combat?.historyTotal ?? matches.length);
@@ -295,6 +302,7 @@ import Base from "../layouts/Base.astro";
           <td>${mapCell}</td>
           <td class="${factionTone(side)}">${sideCell}</td>
           <td class="${resultClass(item.result)}">${resultLabel(item.result)}</td>
+          ${eloCell(item.eloDelta)}
           <td>${item.place ? `#${num(item.place)}${item.field ? ` из ${num(item.field)}` : ""}` : "—"}</td>
           <td>${num(item.kills)}</td>
           <td>${item.assists == null ? "—" : num(item.assists)}</td>
@@ -521,7 +529,7 @@ import Base from "../layouts/Base.astro";
             <div class="match-scroll">
               <table>
                 <thead>
-                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th>Место</th><th>У</th><th title="Помощь">П</th><th>С</th><th title="(убийства + помощь) / смерти">КДА</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
+                  <tr>${matches.some((item) => stamp(item.endedAt)) ? "<th>Завершено</th>" : ""}<th>Карта</th><th>Сторона</th><th>Результат</th><th title="Сколько ELO дал или снял этот матч">Очки</th><th>Место</th><th>У</th><th title="Помощь">П</th><th>С</th><th title="(убийства + помощь) / смерти">КДА</th><th>ХШ</th><th>ТК</th><th>Оружие</th></tr>
                 </thead>
                 <tbody id="match-rows">
                   ${matchRows(matches)}

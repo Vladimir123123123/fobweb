@@ -95,6 +95,23 @@ function clamp(value: number) {
   return Math.max(ELO_FLOOR, Math.min(ELO_CEIL, Math.round(value)));
 }
 
+/**
+ * Доигранный матч — полные очки.
+ * Досрочный выход — половина очков стороны. Сторона победила: половина плюса.
+ * Сторона проиграла или результат неизвестен: половина поражения, то есть минус.
+ */
+export function eloShare(result: string, sideWon: boolean, sideLost: boolean): {
+  score: number;
+  weight: number;
+  outcome: "win" | "loss" | "leave";
+} {
+  const kind = result.trim().toLowerCase();
+  if (kind === "win") return { score: 1, weight: 1, outcome: "win" };
+  if (kind === "loss") return { score: 0, weight: 1, outcome: "loss" };
+  if (sideWon && !sideLost) return { score: 1, weight: 0.5, outcome: "leave" };
+  return { score: 0, weight: 0.5, outcome: "leave" };
+}
+
 function sideKey(faction: string) {
   const raw = faction.trim().toLowerCase();
   if (raw.includes("lone") || raw.includes("star") || raw.includes("лоун") || raw.includes("стар")) return "ls";
@@ -122,6 +139,14 @@ async function ensureTables() {
       applied_at datetime(3) NOT NULL DEFAULT current_timestamp(3)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await sql.unsafe(`
+    CREATE TABLE IF NOT EXISTS elo_deltas (
+      steam_id varchar(20) NOT NULL,
+      match_key varchar(80) NOT NULL,
+      delta int NOT NULL,
+      PRIMARY KEY (steam_id, match_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   await sql.unsafe(`CREATE INDEX IF NOT EXISTS player_elo_rating ON player_elo (rating)`);
   try {
     await sql.unsafe(`ALTER TABLE player_elo ADD COLUMN last_delta int NOT NULL DEFAULT 0`);
@@ -144,7 +169,7 @@ async function ratingsOf(ids: string[]) {
 }
 
 async function writeRatings(
-  updates: Array<{ steamId: string; rating: number; win: boolean; delta: number }>,
+  updates: Array<{ steamId: string; rating: number; outcome: "win" | "loss" | "leave"; delta: number }>,
 ) {
   const chunk = 80;
   for (let offset = 0; offset < updates.length; offset += chunk) {
@@ -152,7 +177,7 @@ async function writeRatings(
     const marks = part.map(() => "(?, ?, 1, ?, ?, ?)").join(", ");
     const values: unknown[] = [];
     for (const row of part) {
-      values.push(row.steamId, row.rating, row.win ? 1 : 0, row.win ? 0 : 1, Math.round(row.delta));
+      values.push(row.steamId, row.rating, row.outcome === "win" ? 1 : 0, row.outcome === "loss" ? 1 : 0, Math.round(row.delta));
     }
     await sql.unsafe(
       `INSERT INTO player_elo (steam_id, rating, games, wins, losses, last_delta)
@@ -178,21 +203,16 @@ export async function applyMatchElo(matchKey: string) {
     SELECT COUNT(*) AS n FROM elo_applied WHERE match_key = ${id}
   `;
   if (Number(seen[0]?.n || 0) > 0) return false;
-  if (!(await matchLongEnough(id))) {
-    await sql`INSERT IGNORE INTO elo_applied (match_key) VALUES (${id})`;
-    return false;
-  }
 
   const rows = await sql<SideRow[]>`
     SELECT steam_id, faction, result, kills, deaths
     FROM played_matches
     WHERE match_key = ${id}
-      AND result IN ('win', 'loss')
+      AND result IN ('win', 'loss', 'leave')
       AND faction <> ''
       AND steam_id REGEXP '^[0-9]{17}$'
-      AND (minutes IS NULL OR minutes >= ${MIN_PLAY_MINUTES})
   `;
-  if (rows.length < 4) {
+  if (!rows.length) {
     await sql`INSERT IGNORE INTO elo_applied (match_key) VALUES (${id})`;
     return false;
   }
@@ -218,21 +238,23 @@ export async function applyMatchElo(matchKey: string) {
     sideAvg.set(key, sum / list.length);
   }
 
-  const updates: Array<{ steamId: string; rating: number; win: boolean; delta: number }> = [];
+  const updates: Array<{ steamId: string; rating: number; outcome: "win" | "loss" | "leave"; delta: number }> = [];
   for (const [key, list] of bySide) {
     const foes = [...sideAvg.entries()].filter(([side]) => side !== key).map(([, avg]) => avg);
     if (!foes.length) continue;
     const opp = foes.reduce((a, b) => a + b, 0) / foes.length;
+    const sideWon = list.some((item) => String(item.result).toLowerCase() === "win");
+    const sideLost = list.some((item) => String(item.result).toLowerCase() === "loss");
     for (const row of list) {
       const steamId = String(row.steam_id);
       const mine = current.get(steamId) ?? ELO_START;
-      const win = String(row.result).toLowerCase() === "win";
-      const score = win ? 1 : 0;
+      const share = eloShare(String(row.result), sideWon, sideLost);
       // Слабый вклад личного K/D: лучше среднего чуть больше очков за победу / меньше за поражение.
       const kd = (Number(row.kills) || 0) / Math.max(1, Number(row.deaths) || 0);
       const tilt = Math.max(-0.15, Math.min(0.15, (kd - 1) * 0.05));
-      const next = clamp(mine + ELO_K * (score - expectedScore(mine, opp) + (win ? tilt : -tilt)));
-      updates.push({ steamId, rating: next, win, delta: next - mine });
+      const swing = ELO_K * (share.score - expectedScore(mine, opp) + (share.score >= 1 ? tilt : -tilt));
+      const next = clamp(mine + swing * share.weight);
+      updates.push({ steamId, rating: next, outcome: share.outcome, delta: next - mine });
       current.set(steamId, next);
     }
   }
@@ -241,8 +263,25 @@ export async function applyMatchElo(matchKey: string) {
     return false;
   }
   await writeRatings(updates);
+  await writeDeltas(id, updates);
   await sql`INSERT IGNORE INTO elo_applied (match_key) VALUES (${id})`;
   return true;
+}
+
+async function writeDeltas(matchKey: string, updates: Array<{ steamId: string; delta: number }>) {
+  const chunk = 80;
+  for (let offset = 0; offset < updates.length; offset += chunk) {
+    const part = updates.slice(offset, offset + chunk);
+    const marks = part.map(() => "(?, ?, ?)").join(", ");
+    const values: unknown[] = [];
+    for (const row of part) values.push(row.steamId, matchKey, Math.round(row.delta));
+    await sql.unsafe(
+      `INSERT INTO elo_deltas (steam_id, match_key, delta)
+       VALUES ${marks}
+       ON DUPLICATE KEY UPDATE delta = VALUES(delta)`,
+      values,
+    );
+  }
 }
 
 export async function forgetMatchElo(matchKey: string) {
@@ -250,18 +289,19 @@ export async function forgetMatchElo(matchKey: string) {
   if (!id) return;
   await ensureTables();
   await sql`DELETE FROM elo_applied WHERE match_key = ${id}`;
+  await sql`DELETE FROM elo_deltas WHERE match_key = ${id}`;
 }
 
-/** Полный пересчёт с нуля по истории win/loss. */
+/** Полный пересчёт с нуля: победы, поражения и досрочные выходы. */
 export async function recomputeAllElo() {
   await ensureTables();
   await sql`DELETE FROM elo_applied`;
+  await sql`DELETE FROM elo_deltas`;
   await sql`DELETE FROM player_elo`;
   const matches = await sql<Array<{ match_key: string }>>`
     SELECT pm.match_key
     FROM played_matches pm
-    LEFT JOIN match_clock mc ON mc.match_id = pm.match_key
-    WHERE pm.result IN ('win', 'loss')
+    WHERE pm.result IN ('win', 'loss', 'leave')
       AND pm.match_key NOT LIKE 'legacy-%'
       AND (
         pm.match_key LIKE 'nw:%'
@@ -278,14 +318,6 @@ export async function recomputeAllElo() {
         )
       )
     GROUP BY pm.match_key
-    HAVING SUM(pm.result = 'win') > 0 AND SUM(pm.result = 'loss') > 0
-      AND (
-        GREATEST(
-          COALESCE(TIMESTAMPDIFF(MINUTE, MIN(mc.started_at), MAX(pm.ended_at)), 0),
-          COALESCE(MAX(pm.minutes), 0)
-        ) >= ${ELO_MIN_MATCH_MINUTES}
-        OR (MIN(mc.started_at) IS NULL AND MAX(pm.minutes) IS NULL)
-      )
     ORDER BY MIN(pm.ended_at) ASC, pm.match_key ASC
   `;
   let n = 0;
@@ -297,10 +329,29 @@ export async function recomputeAllElo() {
 
 export async function ensureEloBootstrap() {
   await ensureTables();
-  // v7: выкинули «суточные» mega-match (один matchId на все карты) из win/loss.
-  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v7', '1')`;
+  // v8: все сыгранные матчи; досрочный выход — половина очков стороны, иначе половина поражения.
+  const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v8', '1')`;
   if (!mark.length) return 0;
   return recomputeAllElo();
+}
+
+/** Очки матча для истории профиля. Нет строки — матч в пересчёт не входил. */
+export async function eloDeltas(steamId: string, keys: string[]) {
+  await ensureTables();
+  const map = new Map<string, number>();
+  if (!/^\d{17}$/.test(steamId)) return map;
+  const unique = [...new Set(keys.map((key) => key.trim()).filter(Boolean))];
+  const chunk = 200;
+  for (let offset = 0; offset < unique.length; offset += chunk) {
+    const part = unique.slice(offset, offset + chunk);
+    const marks = part.map(() => "?").join(", ");
+    const rows = await sql.unsafe<Array<{ match_key: string; delta: number }>>(
+      `SELECT match_key, delta FROM elo_deltas WHERE steam_id = ? AND match_key IN (${marks})`,
+      [steamId, ...part],
+    );
+    for (const row of rows) map.set(String(row.match_key), Math.round(Number(row.delta) || 0));
+  }
+  return map;
 }
 
 export async function playerElo(steamId: string) {
