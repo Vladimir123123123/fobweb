@@ -1,6 +1,7 @@
 import { config } from "./config.js";
 import { sql } from "./db.js";
 import { MIN_PLAY_MINUTES } from "./match-rules.js";
+import { nightwatchHistory } from "./nightwatch.js";
 
 export const ELO_START = 1000;
 /** Матч короче этого в ELO не идёт. Считаем по часам матча или по самой долгой явке. */
@@ -349,10 +350,19 @@ type ProfileMatch = {
   weapon: string;
 };
 
-/** История профиля шире таблицы ELO: Nightwatch показывает матч, даже если второй стороны в базе нет. */
+/** Кладёт матчи профиля в общую таблицу. Рейтинг считает один пересчёт на всех, а не личная формула против 1000. */
 export async function syncProfileElo(steamId: string, matches: ProfileMatch[]) {
   if (rebuilding || !/^\d{17}$/.test(steamId)) return;
   await ensureTables();
+  const rows = profileRows(matches);
+  if (!rows.length) return;
+  const have = await eloDeltas(steamId, rows.map((row) => row.matchKey));
+  if (have.size === rows.length) return;
+  const wrote = await rememberProfileMatches(steamId, rows);
+  if (wrote > 0) scheduleRebuild(45_000);
+}
+
+function profileRows(matches: ProfileMatch[]) {
   const byKey = new Map<string, ProfileMatch>();
   for (const match of matches) {
     const key = match.matchKey.trim();
@@ -360,18 +370,25 @@ export async function syncProfileElo(steamId: string, matches: ProfileMatch[]) {
     if (!key || key.startsWith("legacy-") || !["win", "loss", "leave"].includes(result)) continue;
     byKey.set(key, { ...match, matchKey: key, result });
   }
-  const rows = [...byKey.values()].sort((a, b) => String(a.endedAt || "").localeCompare(String(b.endedAt || "")));
-  if (!rows.length) return;
-  const have = await eloDeltas(steamId, rows.map((row) => row.matchKey));
-  if (have.size === rows.length) return;
-  await rememberProfileMatches(steamId, rows);
-  await replayProfileElo(steamId, rows);
+  return [...byKey.values()].sort((a, b) => String(a.endedAt || "").localeCompare(String(b.endedAt || "")));
 }
 
 async function rememberProfileMatches(steamId: string, rows: ProfileMatch[]) {
+  const have = new Set<string>();
   const chunk = 40;
   for (let offset = 0; offset < rows.length; offset += chunk) {
     const part = rows.slice(offset, offset + chunk);
+    const marks = part.map(() => "?").join(", ");
+    const found = await sql.unsafe<Array<{ match_key: string }>>(
+      `SELECT match_key FROM played_matches WHERE steam_id = ? AND match_key IN (${marks})`,
+      [steamId, ...part.map((row) => row.matchKey)],
+    );
+    for (const row of found) have.add(String(row.match_key));
+  }
+  const fresh = rows.filter((row) => !have.has(row.matchKey));
+  if (!fresh.length) return 0;
+  for (let offset = 0; offset < fresh.length; offset += chunk) {
+    const part = fresh.slice(offset, offset + chunk);
     const marks = part.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
     const values: unknown[] = [];
     for (const row of part) {
@@ -402,58 +419,119 @@ async function rememberProfileMatches(steamId: string, rows: ProfileMatch[]) {
       values,
     );
   }
+  return fresh.length;
 }
 
-async function replayProfileElo(steamId: string, rows: ProfileMatch[]) {
-  await sql`DELETE FROM elo_deltas WHERE steam_id = ${steamId}`;
-  let rating = ELO_START;
-  let wins = 0;
-  let losses = 0;
-  const deltas: Array<{ steamId: string; delta: number; key: string }> = [];
-  for (const row of rows) {
-    const kind = row.result.toLowerCase();
-    const share = eloShare(kind, kind === "win", kind === "loss" || kind === "leave");
-    const kd = row.kills / Math.max(1, row.deaths);
-    const tilt = Math.max(-0.15, Math.min(0.15, (kd - 1) * 0.05));
-    const swing = ELO_K * (share.score - expectedScore(rating, ELO_START) + (share.score >= 1 ? tilt : -tilt));
-    const next = clamp(rating + swing * share.weight);
-    deltas.push({ steamId, key: row.matchKey, delta: next - rating });
-    rating = next;
-    if (share.outcome === "win") wins += 1;
-    if (share.outcome === "loss") losses += 1;
-  }
-  const last = deltas.at(-1)?.delta ?? 0;
-  await sql`
-    INSERT INTO player_elo (steam_id, rating, games, wins, losses, last_delta)
-    VALUES (${steamId}, ${rating}, ${rows.length}, ${wins}, ${losses}, ${last})
-    ON DUPLICATE KEY UPDATE
-      rating = VALUES(rating),
-      games = VALUES(games),
-      wins = VALUES(wins),
-      losses = VALUES(losses),
-      last_delta = VALUES(last_delta),
-      updated_at = CURRENT_TIMESTAMP(3)
-  `;
-  const chunk = 80;
-  for (let offset = 0; offset < deltas.length; offset += chunk) {
-    const part = deltas.slice(offset, offset + chunk);
-    const marks = part.map(() => "(?, ?, ?)").join(", ");
-    const values: unknown[] = [];
-    for (const row of part) values.push(row.steamId, row.key, Math.round(row.delta));
-    await sql.unsafe(
-      `INSERT INTO elo_deltas (steam_id, match_key, delta) VALUES ${marks}
-       ON DUPLICATE KEY UPDATE delta = VALUES(delta)`,
-      values,
-    );
-  }
+let dirty = false;
+let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+let rebuildAt = 0;
+
+function scheduleRebuild(waitMs: number) {
+  dirty = true;
+  const at = Date.now() + waitMs;
+  if (rebuildAt && rebuildAt <= at) return;
+  rebuildAt = at;
+  if (rebuildTimer) clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(() => {
+    rebuildTimer = null;
+    rebuildAt = 0;
+    if (!dirty || rebuilding) return;
+    dirty = false;
+    recomputeAllElo()
+      .then((count) => console.log(`FOB API: elo пересчёт ${count}`))
+      .catch((error: unknown) => console.error("FOB API: elo", error instanceof Error ? error.message : error))
+      .finally(() => {
+        if (dirty) scheduleRebuild(5_000);
+      });
+  }, Math.max(0, at - Date.now()));
+  rebuildTimer.unref?.();
+}
+
+const HIST = "elo-hist:";
+
+async function importPlayerHistory(steamId: string) {
+  const history = await nightwatchHistory(steamId);
+  if (!history.complete) return 0;
+  const rows = profileRows(history.rows.map((match) => ({
+    matchKey: match.matchKey,
+    endedAt: match.endedAt,
+    server: match.server,
+    map: match.map,
+    minutes: match.minutes,
+    faction: match.faction,
+    result: match.result,
+    place: match.place,
+    field: match.field,
+    kills: match.kills,
+    deaths: match.deaths,
+    headshots: match.headshots,
+    teamkills: match.teamkills,
+    weapon: match.weapon,
+  })));
+  const wrote = rows.length ? await rememberProfileMatches(steamId, rows) : 0;
+  await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES (${HIST + steamId}, '1')`;
+  return wrote;
+}
+
+let catchupStarted = false;
+
+function startHistoryCatchup() {
+  if (catchupStarted) return;
+  if (!config.nightwatchKey && !config.nightwatchPublicC) return;
+  catchupStarted = true;
+  let running = false;
+  const tick = async () => {
+    if (running || rebuilding) return;
+    running = true;
+    try {
+      const people = await sql<Array<{ steam_id: string; rating: number | null; games: number | null }>>`
+        SELECT c.steam_id, e.rating, e.games
+        FROM server_combat c
+        LEFT JOIN player_elo e ON e.steam_id = c.steam_id
+        WHERE c.steam_id REGEXP '^[0-9]{17}$'
+          AND c.kills + c.deaths >= 1
+          AND NOT EXISTS (
+            SELECT 1 FROM feed_keys k WHERE k.name = CONCAT(${HIST}, c.steam_id)
+          )
+        ORDER BY COALESCE(e.rating, 0) DESC, c.kills + c.deaths DESC
+        LIMIT 3
+      `;
+      let wrote = 0;
+      let hot = false;
+      for (const person of people) {
+        if (rebuilding) break;
+        const steamId = String(person.steam_id);
+        try {
+          wrote += await importPlayerHistory(steamId);
+        } catch (error) {
+          console.error("FOB API: история", steamId, error instanceof Error ? error.message : error);
+        }
+        const games = Number(person.games) || 0;
+        const rating = Number(person.rating) || 0;
+        if (rating >= 1010 && games < 15) hot = true;
+      }
+      if (wrote > 0) scheduleRebuild(hot ? 8_000 : 10 * 60_000);
+      if (people.length) console.log(`FOB API: история ELO, новых строк ${wrote}`);
+    } catch (error) {
+      console.error("FOB API: история", error instanceof Error ? error.message : error);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => {
+    tick().catch((error: unknown) => console.error("FOB API: история", error instanceof Error ? error.message : error));
+  }, 8_000);
+  timer.unref?.();
+  tick().catch(() => undefined);
 }
 
 export async function ensureEloBootstrap() {
   await ensureTables();
   // v9: матч без второй стороны в базе тоже считается (соперник 1000). Раньше такие выкидывались, и в ELO оставались 1–2 игры.
   const mark = await sql`INSERT IGNORE INTO feed_keys (name, value) VALUES ('elo-v9', '1')`;
-  if (!mark.length) return 0;
-  return recomputeAllElo();
+  const rebuilt = mark.length ? await recomputeAllElo() : 0;
+  startHistoryCatchup();
+  return rebuilt;
 }
 
 /** Очки матча для истории профиля. Нет строки — матч в пересчёт не входил. */
