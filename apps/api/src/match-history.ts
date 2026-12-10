@@ -262,14 +262,19 @@ export async function syncMatchSegment(input: {
       theater,
     });
     if (segment && rotate && !finished.includes(segment.key)) {
-      await sealOpenPresence(segment.key, at);
-      await closeAndMark(
-        { matchId: segment.key, gameMatchId: segment.gameId, type: "match_ended", mapName: segment.map },
-        text(input.serverName, 80),
-        at,
-      );
+      const closing = segment;
       segment = null;
       tracked.clear();
+      try {
+        await sealOpenPresence(closing.key, at);
+        await closeAndMark(
+          { matchId: closing.key, gameMatchId: closing.gameId, type: "match_ended", mapName: closing.map },
+          text(input.serverName, 80),
+          at,
+        );
+      } catch (error) {
+        console.error("FOB: сегмент матча не закрылся", error);
+      }
     }
     if (!segment) {
       if (!gameId && !rawMap && !scores.length) return null;
@@ -366,6 +371,70 @@ type KillAgg = {
   weapon: string;
 };
 
+async function loadKillStats(ids: string[], started: Date | null, endedAt: Date | null) {
+  const idA = ids[0] || "";
+  const idB = ids[1] || idA;
+  if (!idA) return [] as KillAgg[];
+  if (started && endedAt) {
+    return sql<KillAgg[]>`
+      SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
+        SELECT killer_steam AS steam_id,
+               MAX(killer_name) AS name,
+               SUM(suicide = 0) AS kills,
+               0 AS deaths,
+               SUM(suicide = 0 AND headshot = 1) AS headshots,
+               SUM(suicide = 0 AND teamkill = 1) AS teamkills,
+               SUBSTRING_INDEX(GROUP_CONCAT(IF(suicide = 0 AND weapon <> '', weapon, NULL) ORDER BY 1 DESC SEPARATOR ','), ',', 1) AS weapon
+        FROM server_kills
+        WHERE match_id IN (${idA}, ${idB})
+          AND CHAR_LENGTH(killer_steam) = 17
+          AND COALESCE(killed_at, received_at) BETWEEN ${started} AND ${endedAt}
+        GROUP BY killer_steam
+        UNION ALL
+        SELECT victim_steam AS steam_id,
+               MAX(victim_name) AS name,
+               0 AS kills,
+               COUNT(*) AS deaths,
+               0 AS headshots,
+               0 AS teamkills,
+               '' AS weapon
+        FROM server_kills
+        WHERE match_id IN (${idA}, ${idB})
+          AND CHAR_LENGTH(victim_steam) = 17
+          AND COALESCE(killed_at, received_at) BETWEEN ${started} AND ${endedAt}
+        GROUP BY victim_steam
+      ) parts
+    `;
+  }
+  return sql<KillAgg[]>`
+    SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
+      SELECT killer_steam AS steam_id,
+             MAX(killer_name) AS name,
+             SUM(suicide = 0) AS kills,
+             0 AS deaths,
+             SUM(suicide = 0 AND headshot = 1) AS headshots,
+             SUM(suicide = 0 AND teamkill = 1) AS teamkills,
+             SUBSTRING_INDEX(GROUP_CONCAT(IF(suicide = 0 AND weapon <> '', weapon, NULL) ORDER BY 1 DESC SEPARATOR ','), ',', 1) AS weapon
+      FROM server_kills
+      WHERE match_id IN (${idA}, ${idB})
+        AND CHAR_LENGTH(killer_steam) = 17
+      GROUP BY killer_steam
+      UNION ALL
+      SELECT victim_steam AS steam_id,
+             MAX(victim_name) AS name,
+             0 AS kills,
+             COUNT(*) AS deaths,
+             0 AS headshots,
+             0 AS teamkills,
+             '' AS weapon
+      FROM server_kills
+      WHERE match_id IN (${idA}, ${idB})
+        AND CHAR_LENGTH(victim_steam) = 17
+      GROUP BY victim_steam
+    ) parts
+  `;
+}
+
 async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | null) {
   const matchId = text(event.matchId, 80) || segment?.key || "";
   if (!matchId) return;
@@ -389,70 +458,12 @@ async function closeMatch(event: FeedEvent, serverName: string, endedAt: Date | 
     SELECT steam_id, name, faction, left_at, first_seen FROM match_presence WHERE match_id = ${matchId}
   `;
   // Киллы в фиде часто с «суточным» game matchId — режем окном сегмента.
-  const killIds = [...new Set([matchId, gameId].filter(Boolean))];
-  const killMarks = killIds.map(() => "?").join(", ");
-  const killWindow = started && endedAt
-    ? "AND COALESCE(killed_at, received_at) BETWEEN ? AND ?"
-    : "";
-  const killParams = killWindow ? [...killIds, started, endedAt] : [...killIds];
-  // Агрегация в SQL — иначе 10k+ киллов вешают закрытие матча.
-  let killStats = await sql.unsafe(
-    `SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
-      SELECT killer_steam AS steam_id,
-             MAX(killer_name) AS name,
-             SUM(suicide = 0) AS kills,
-             0 AS deaths,
-             SUM(suicide = 0 AND headshot = 1) AS headshots,
-             SUM(suicide = 0 AND teamkill = 1) AS teamkills,
-             SUBSTRING_INDEX(GROUP_CONCAT(IF(suicide = 0 AND weapon <> '', weapon, NULL) ORDER BY 1 DESC SEPARATOR ','), ',', 1) AS weapon
-      FROM server_kills
-      WHERE match_id IN (${killMarks}) AND killer_steam REGEXP '^[0-9]{17}$'
-        ${killWindow}
-      GROUP BY killer_steam
-      UNION ALL
-      SELECT victim_steam AS steam_id,
-             MAX(victim_name) AS name,
-             0 AS kills,
-             COUNT(*) AS deaths,
-             0 AS headshots,
-             0 AS teamkills,
-             '' AS weapon
-      FROM server_kills
-      WHERE match_id IN (${killMarks}) AND victim_steam REGEXP '^[0-9]{17}$'
-        ${killWindow}
-      GROUP BY victim_steam
-    ) parts`,
-    killParams,
-  ) as KillAgg[];
-  if (!killStats.length && started && endedAt) {
-    killStats = await sql<KillAgg[]>`
-      SELECT steam_id, name, kills, deaths, headshots, teamkills, weapon FROM (
-        SELECT killer_steam AS steam_id,
-               MAX(killer_name) AS name,
-               SUM(suicide = 0) AS kills,
-               0 AS deaths,
-               SUM(suicide = 0 AND headshot = 1) AS headshots,
-               SUM(suicide = 0 AND teamkill = 1) AS teamkills,
-               SUBSTRING_INDEX(GROUP_CONCAT(IF(suicide = 0 AND weapon <> '', weapon, NULL) ORDER BY 1 DESC SEPARATOR ','), ',', 1) AS weapon
-        FROM server_kills
-        WHERE COALESCE(killed_at, received_at) BETWEEN ${started} AND ${endedAt}
-          AND killer_steam REGEXP '^[0-9]{17}$'
-        GROUP BY killer_steam
-        UNION ALL
-        SELECT victim_steam AS steam_id,
-               MAX(victim_name) AS name,
-               0 AS kills,
-               COUNT(*) AS deaths,
-               0 AS headshots,
-               0 AS teamkills,
-               '' AS weapon
-        FROM server_kills
-        WHERE COALESCE(killed_at, received_at) BETWEEN ${started} AND ${endedAt}
-          AND victim_steam REGEXP '^[0-9]{17}$'
-        GROUP BY victim_steam
-      ) parts
-    `;
-  }
+  // Плейсхолдеры нужны в обеих половинах UNION: один список ? на весь запрос ломает MariaDB.
+  const killStats = await loadKillStats(
+    [...new Set([matchId, gameId].filter(Boolean))],
+    started,
+    endedAt,
+  );
   const people = new Map<string, Person>();
   const lateAfter = started ? new Date(started.getTime() + 2 * 60 * 1000) : null;
   const ensure = (steamId: string, name: string) => {
@@ -683,12 +694,21 @@ export async function absorbFeed(body: unknown) {
     }
     if (gameId) {
       const mapName = mapLabel(text(event.mapName, 80));
-      await syncMatchSegment({
-        gameId,
-        map: mapName,
-        serverName,
-        at: at ?? new Date(),
-      });
+      const mapChanged = Boolean(mapName && segment && mapName !== segment.map && !THEATER_MAP.test(mapName));
+      const needSync = !segment
+        || segment.gameId !== gameId
+        || mapChanged
+        || event.type === "match_state"
+        || event.type === "player_joined"
+        || event.type === "player_left";
+      if (needSync) {
+        await syncMatchSegment({
+          gameId,
+          map: mapName,
+          serverName,
+          at: at ?? new Date(),
+        });
+      }
     }
     const presenceId = segment?.key || "";
     if (event.type === "match_state" && presenceId) {
