@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { sql } from "./db.js";
-import { eloDeltas } from "./elo.js";
+import { eloDeltas, syncProfileElo } from "./elo.js";
 import { MIN_PLAY_MINUTES } from "./match-rules.js";
 import { cleanSide } from "./sides.js";
 
@@ -239,6 +239,22 @@ export async function combatCard(steamId: string): Promise<CombatCard | null> {
   }));
   // Nightwatch — полная лента с открытия. Фид добавляет матчи, которых в панели нет.
   const historyRows = dedupeHistory([...remoteRows, ...historyRowsRaw]);
+  await syncProfileElo(steamId, historyRows.map((item) => ({
+    matchKey: String(item.match_key || ""),
+    endedAt: iso(item.ended_at),
+    server: String(item.server_name || ""),
+    map: String(item.map_name || ""),
+    minutes: item.minutes == null ? null : num(item.minutes),
+    faction: String(item.faction || ""),
+    result: String(item.result || ""),
+    place: item.place == null ? null : num(item.place),
+    field: item.field_size == null ? null : num(item.field_size),
+    kills: num(item.kills),
+    deaths: num(item.deaths),
+    headshots: num(item.headshots),
+    teamkills: num(item.teamkills),
+    weapon: String(item.weapon || ""),
+  }))).catch(() => undefined);
   const deltaMap = await eloDeltas(steamId, historyRows.map((item) => String(item.match_key || ""))).catch(() => new Map<string, number>());
   const history = historyRows.map((item) => {
     const kills = num(item.kills);
