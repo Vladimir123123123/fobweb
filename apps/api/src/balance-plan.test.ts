@@ -820,20 +820,33 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // После 90 дырку закрывает молодой, ветерана с закупом не трогаем. На 60 меньшая сторона стоп.
-  const young = fill(3, "valkyra", 1, { minutes: 1 });
-  const heavy = fill(67, "valkyra", 20, { minutes: 20, elo: 1500, games: 30 });
-  const light = fill(59, "lonestar", 200, { minutes: 20, elo: 900, games: 30 });
-  const result = plan([...young, ...heavy, ...light], {
+  // 52 против 48 при потолке 50. Уходят двое только что зашедших, ветераны остаются. Итог 50 на 50.
+  const extras = fill(2, "valkyra", 1, { minutes: 0 });
+  const blue = fill(50, "valkyra", 10, { minutes: 20, elo: 1400, games: 30 });
+  const red = fill(48, "lonestar", 200, { minutes: 20, elo: 900, games: 30 });
+  const result = plan([...extras, ...blue, ...red], {
     staffUntil: 90,
-    refillTo: 60,
+    sideCap: 50,
     gearSafeMin: 2,
     countGap: 1,
     eloGap: 50,
   });
-  assert.equal(result.moves.length, 1);
-  assert.equal(result.moves[0]?.to, "lonestar");
-  assert.ok(young.some((player) => player.steamId === result.moves[0]?.steamId));
+  assert.equal(result.moves.length, 2);
+  assert.ok(result.moves.every((move) => extras.some((player) => player.steamId === move.steamId)));
+  assert.ok(result.moves.every((move) => move.to === "lonestar"));
+}
+
+{
+  // Перевес на 1, но все уже в игре — выбор закрыт, закуп не сжигаем.
+  const big = fill(26, "valkyra", 1, { minutes: 10 });
+  const small = fill(25, "lonestar", 40, { minutes: 10 });
+  const held = plan([...big, ...small], { staffUntil: 90, sideCap: 50, gearSafeMin: 2, countGap: 1 });
+  assert.equal(held.moves.length, 0);
+  const joiner = person(99, { side: "valkyra", minutes: 0 });
+  const moved = plan([...big, ...small, joiner], { staffUntil: 90, sideCap: 50, gearSafeMin: 2, countGap: 1 });
+  assert.equal(moved.moves.length, 1);
+  assert.equal(moved.moves[0]?.steamId, joiner.steamId);
+  assert.equal(moved.moves[0]?.to, "lonestar");
 }
 
 console.log("balance-plan: ok");

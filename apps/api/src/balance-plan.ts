@@ -1,7 +1,7 @@
 /** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
  *
- * До staffUntil людей — только число на сторонах, и только кто ещё без закупа.
- * Дальше молодых докидываем на меньшую сторону, пока на ней меньше refillTo.
+ * Строго sideCap на сторону. Команда, которая больше другой хотя бы на 1, закрыта для выбора:
+ * свежий игрок с неё сразу уходит на меньшую. Сверх потолка снимаем самых новых.
  * Люди (±countGap): сторона не выше sideCap. Сироты тегов / друзья — только если перепад людей
  * не разъедется; иначе встречный обмен. Никогда не тянем к своим «через» 50/50.
  * waitDeath: одетых с поля (не на базе) не трогаем без смерти — и для count тоже.
@@ -497,50 +497,51 @@ export function planBalance(input: {
     const fromLabel = nameOf(player.side) || player.side || "вне сторон";
     apply(player, home.key, "side", `${fromLabel} → ${nameOf(home.key)}, перевес сторон ≤ 1`);
   }
-  // До 90 человек — только число на сторонах, и только кто ещё без закупа.
-  // Дальше дырку закрывают тоже только молодые, и только пока на меньшей стороне меньше 60.
-  // Уже закупившегося не тащим: смена стороны сжигает деньги. Повторно не берём.
+  // Строго sideCap на сторону (50). Команда, которая больше другой хотя бы на 1, закрыта:
+  // только что выбравший её уходит на меньшую. Сверх потолка снимаем самых новых.
+  // Уже играющего с закупом не дёргаем, пока сторона не вылезла за потолок.
   if (shaping) {
-    const staffing = input.players.length < settings.staffUntil;
     const youngLimit = settings.gearSafeMin > 0 ? settings.gearSafeMin : 3;
-    const withoutKit = (player: BalancePlayer) => (
-      !taken.has(player.steamId)
-      && !player.pending
-      && !player.cooled
-      && player.minutes < youngLimit
-    );
+    const cap = settings.sideCap;
+    const free = (player: BalancePlayer) => !taken.has(player.steamId) && !player.pending && !player.cooled;
     const heaviest = () => [...sides].sort((left, right) => (
       on(right.key).length - on(left.key).length || left.key.localeCompare(right.key)
     ))[0];
     const lightest = () => [...sides].sort((left, right) => (
       on(left.key).length - on(right.key).length || left.key.localeCompare(right.key)
     ))[0];
-    const destinationCap = staffing ? settings.sideCap : settings.refillTo;
+    const newest = (pool: BalancePlayer[]) => (
+      [...pool].sort((left, right) => left.minutes - right.minutes || left.steamId.localeCompare(right.steamId))[0] ?? null
+    );
     let guard = 0;
     let heldNote = "";
-    while (guard < 24 && budget > 0 && countGapNow() > settings.countGap) {
+    while (guard < 24 && budget > 0) {
       guard += 1;
       const heavy = heaviest();
       const light = lightest();
       if (!heavy || !light || heavy.key === light.key) break;
-      if (!light || on(light.key).length >= destinationCap) break;
-      const person = preferCountMove(on(heavy.key).filter(withoutKit), heavy.key, light.key);
+      const heavyCount = on(heavy.key).length;
+      const lightCount = on(light.key).length;
+      if (heavyCount < lightCount + 1) break;
+      if (lightCount >= cap) break;
+      const open = on(heavy.key).filter(free);
+      const justJoined = open.filter((player) => player.minutes < youngLimit);
+      const overflow = heavyCount > cap ? open : [];
+      const person = newest(justJoined) || newest(overflow);
       if (!person) {
-        heldNote = staffing
-          ? "Набор до 90: кто уже закупился, остаётся на своей стороне."
-          : "После набора двигаем только молодых без закупа.";
+        heldNote = "Команда впереди закрыта для выбора. Кто уже закупился, остаётся.";
         break;
       }
-      const detail = staffing
-        ? `набор, людей ${on(heavy.key).length} против ${on(light.key).length}`
-        : `молодые на меньшую сторону, сейчас ${on(light.key).length} из ${destinationCap}`;
-      apply(person, light.key, "count", detail);
+      apply(
+        person,
+        light.key,
+        "count",
+        `сторона закрыта: ${heavyCount} против ${lightCount}, потолок ${cap}`,
+      );
     }
     if (moves.length) return { moves, note: `К переводу ${moves.length}.`, gaps };
     if (heldNote) return empty(heldNote);
-    return empty(staffing
-      ? "Набор: по людям уже ровно, закуп не трогаем."
-      : "Стороны ровные, либо меньшая уже набрана молодыми.");
+    return empty("Стороны ровные, выбор большей команды закрыт.");
   }
   if (freezeBalance) {
     if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
