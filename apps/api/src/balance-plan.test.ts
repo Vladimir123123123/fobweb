@@ -16,6 +16,21 @@ function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
     startGraceMin: 0,
     waitDeath: false,
     fieldLockMin: 99,
+    clanOpposeSec: 0,
+    skipLead: 0,
+    nearCap: 0,
+    scoreGap: 20,
+    gearSafeMin: 5,
+    freshMin: 5,
+    eloGap: 50,
+    newGraceMin: 8,
+    cooldownMin: 20,
+    maxMovesPerMatch: 80,
+    tagSplitAt: 8,
+    smallTagMax: 6,
+    tagSlack: 3,
+    severeCount: 3,
+    severeElo: 150,
     ...patch,
   };
 }
@@ -213,7 +228,7 @@ assert.equal(tagFromName("Волк"), "");
   ] });
   assert.equal(lead.moves.length, 0);
   assert.match(lead.note, /Счёт/);
-  const late = plan(stacked, { nearCap: 40 }, { scoreCap: 500, sides: [
+  const late = plan(stacked, { nearCap: 40, skipLead: 0 }, { scoreCap: 500, sides: [
     { key: "lonestar", name: "Lonestar", score: 470 },
     { key: "valkyra", name: "Valkyra", score: 200 },
   ] });
@@ -458,14 +473,26 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // По людям waitDeath не блокирует — иначе 61 vs 35 не сходится.
-  const stacked = [...fill(21, "lonestar", 1), ...fill(44, "valkyra", 40)];
-  const result = plan(stacked, {
+  // Катастрофа по людям: без смерти двигаем только свежих / на базе — не одетых с поля.
+  const geared = [...fill(21, "lonestar", 1, { minutes: 20 }), ...fill(44, "valkyra", 40, { minutes: 20 })];
+  const blocked = plan(geared, {
     waitDeath: true,
     maxMovesPerPass: 4,
     countGap: 1,
     severeCount: 3,
     minPlayers: 4,
+  });
+  assert.equal(blocked.moves.filter((move) => move.reason === "count").length, 0);
+
+  const fresh = [...fill(21, "lonestar", 1, { minutes: 2 }), ...fill(44, "valkyra", 40, { minutes: 2 })];
+  const result = plan(fresh, {
+    waitDeath: true,
+    maxMovesPerPass: 4,
+    countGap: 1,
+    severeCount: 3,
+    minPlayers: 4,
+    freshMin: 5,
+    gearSafeMin: 5,
   });
   assert.ok(result.moves.length >= 1);
   assert.equal(result.moves.every((move) => move.reason === "count"), true);
@@ -494,11 +521,11 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // По людям при перекосе двигаем пачкой на слабую сторону.
+  // По людям при перекосе двигаем пачкой на слабую сторону (deadOk / база).
   const stacked = [
-    ...fill(21, "lonestar", 1),
-    ...fill(40, "valkyra", 40),
-    ...fill(4, "valkyra", 100, { deadOk: true }),
+    ...fill(21, "lonestar", 1, { minutes: 2 }),
+    ...fill(40, "valkyra", 40, { minutes: 20 }),
+    ...fill(4, "valkyra", 100, { deadOk: true, minutes: 20 }),
   ];
   const result = plan(stacked, {
     waitDeath: true,
@@ -512,10 +539,11 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Сирота KRIG: waitDeath не должен держать его на чужой стороне.
-  const pack = fill(5, "valkyra", 1, { tag: "KRIG", minutes: 30 });
-  const orphan = person(20, { side: "lonestar", tag: "KRIG", minutes: 30, cooled: true });
-  const rest = [...fill(20, "lonestar", 30), ...fill(18, "valkyra", 60)];
+  // Сирота KRIG: к своим, но не ценой ломки 50/50. Смерть / база / встречный.
+  const pack = fill(5, "valkyra", 1, { tag: "KRIG", minutes: 3, deadOk: true });
+  const orphan = person(20, { side: "lonestar", tag: "KRIG", minutes: 3, cooled: true, deadOk: true });
+  // LS легче: сироту можно тянуть на VK без раздувания перепада.
+  const rest = [...fill(22, "lonestar", 30, { minutes: 3 }), ...fill(16, "valkyra", 60, { minutes: 3 })];
   const result = plan([...pack, orphan, ...rest], {
     waitDeath: true,
     maxMovesPerPass: 4,
@@ -524,11 +552,34 @@ assert.equal(tagFromName("Волк"), "");
     eloGap: 9999,
     scoreGap: 9999,
     minPlayers: 4,
+    fieldLockMin: 99,
   });
   const moved = result.moves.find((move) => move.steamId === orphan.steamId);
   assert.ok(moved, "orphan should move");
   assert.equal(moved?.to, "valkyra");
   assert.equal(moved?.reason, "tag");
+}
+
+{
+  // Сирота на более лёгкой стороне: нельзя утащить на тяжёлую и сделать 60/40.
+  const pack = fill(8, "valkyra", 1, { tag: "KRIG", minutes: 3, deadOk: true });
+  const orphan = person(20, { side: "lonestar", tag: "KRIG", minutes: 3, deadOk: true });
+  const rest = [...fill(18, "lonestar", 30, { minutes: 3 }), ...fill(30, "valkyra", 60, { minutes: 3 })];
+  const result = plan([...pack, orphan, ...rest], {
+    waitDeath: true,
+    maxMovesPerPass: 6,
+    countGap: 1,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+    minPlayers: 4,
+    fieldLockMin: 99,
+  });
+  const moved = result.moves.find((move) => move.steamId === orphan.steamId && move.to === "valkyra");
+  if (moved) {
+    // Допустим только со встречным — число людей не разъезжается.
+    assert.ok(result.moves.some((row) => row.reason === "tag" && row.to === "lonestar"));
+  }
 }
 
 {
@@ -699,6 +750,37 @@ assert.equal(tagFromName("Волк"), "");
   assert.equal(result.moves.some((move) => /встречн/i.test(move.detail) && move.reason === "count"), false);
   assert.equal(result.moves.filter((move) => move.tag === "FOB" && move.reason === "count").length, 0);
   assert.ok(result.moves.some((move) => move.reason === "count" && move.to === "lonestar"));
+}
+
+{
+  // Через 30 с: на одной стороне FOB > KRIG → весь KRIG на другую.
+  const fob = fill(6, "lonestar", 1, { tag: "FOB", minutes: 1 });
+  const krig = fill(3, "lonestar", 20, { tag: "KRIG", minutes: 1 });
+  const rest = [
+    ...fill(10, "lonestar", 40, { minutes: 1 }),
+    ...fill(18, "valkyra", 60, { minutes: 1 }),
+  ];
+  const early = plan([...fob, ...krig, ...rest], {
+    clanOpposeSec: 30,
+    countGap: 40,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+    maxMovesPerPass: 4,
+  }, { matchAgeSec: 10, matchAgeMin: 0, held: quiet });
+  assert.equal(early.moves.filter((move) => move.tag === "KRIG").length, 0);
+
+  const ready = plan([...fob, ...krig, ...rest], {
+    clanOpposeSec: 30,
+    countGap: 40,
+    tagSlack: 99,
+    eloGap: 9999,
+    scoreGap: 9999,
+    maxMovesPerPass: 4,
+  }, { matchAgeSec: 35, matchAgeMin: 0.5, held: quiet });
+  const moved = ready.moves.filter((move) => move.tag === "KRIG");
+  assert.equal(moved.length, 3);
+  assert.ok(moved.every((move) => move.to === "valkyra" && move.reason === "tag"));
 }
 
 console.log("balance-plan: ok");

@@ -1,16 +1,14 @@
 /** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
  *
- * Теги: сироты (1–2 человека тега против большинства) сначала тянем к своим.
- * Дальше по массе тегов: только целые мелкие теги. Крупный клан (FOB/KRIG) mid-match не пилим —
- * VIP и пачки трогаем лишь при жёстком перепаде людей, когда больше некого.
- * ELO: средний рейтинг сводится обменом. Люди без сыгранных матчей для этого не годятся.
- * Счёт матча: если отрыв очков > scoreGap, с лидирующей стороны уходит более опытный
- * взамен более слабого с отстающей — людей ±countGap не ломаем.
- * Обмен по счёту уважает кулдаун (закуп) и не чаще 1 пары за проход, пока отрыв > scoreGap.
- * Людей: в первую очередь зашедшие < freshMin (5) мин; среди них без ELO — просто двигаем,
- * с ELO — кого перенос лучше выравнивает средний рейтинг сторон. Старше fieldLockMin (14) мин
- * для count/tag/score/elo не трогаем. VIP/пачку — только при крупном перепаде, если некого.
- * waitDeath: живых с закупом не трогаем — перевод только после смерти (окно deadOk).
+ * Люди (±countGap): сторона не выше sideCap. Сироты тегов / друзья — только если перепад людей
+ * не разъедется; иначе встречный обмен. Никогда не тянем к своим «через» 50/50.
+ * waitDeath: одетых с поля (не на базе) не трогаем без смерти — и для count тоже.
+ * Катастрофа (≥8 людей) — можно двигать только свежих < freshMin без смерти.
+ * Старт (startGrace): ровняем людей при крупном перепаде и сводим средний ELO среди тех, кто ещё на базе.
+ * Кланы: через clanOpposeSec после старта, если на одной стороне клан A больше клана B —
+ * весь B уходит на другую сторону (и так по всем парам). Потолок sideCap уважаем.
+ * Счёт/обмен опытом mid-match — только после смерти; слабого на сторону лидера не шлём без deadOk.
+ * VIP/пачку mid-match не пилим без крайней нужды (кроме clan-oppose целиком).
  */
 
 export type PlayableSide = "lonestar" | "valkyra" | "manticore";
@@ -51,35 +49,44 @@ export type BalanceSettings = {
   severeElo: number;
   skipLead: number;
   nearCap: number;
+  /** Минут без убийств/смертей/очков → кик. 0 — выключено. */
+  afkKickMin: number;
+  /**
+   * Секунд после старта матча: если на одной стороне клан A больше клана B —
+   * весь B переводим на другую сторону. 0 — выключено.
+   */
+  clanOpposeSec: number;
   whisper: string;
 };
 
 export const BALANCE_DEFAULTS: BalanceSettings = {
   enabled: false,
-  playable: [],
+  playable: ["lonestar", "valkyra"],
   minPlayers: 20,
   countGap: 1,
   sideCap: 50,
-  scoreGap: 20,
-  startGraceMin: 5,
-  gearSafeMin: 5,
-  freshMin: 5,
-  fieldLockMin: 14,
+  scoreGap: 50,
+  startGraceMin: 0,
+  gearSafeMin: 2,
+  freshMin: 1,
+  fieldLockMin: 15,
   waitDeath: true,
-  deathWindowSec: 100,
-  sustainSec: 20,
-  eloGap: 50,
-  newGraceMin: 8,
-  cooldownMin: 20,
+  deathWindowSec: 20,
+  sustainSec: 10,
+  eloGap: 200,
+  newGraceMin: 20,
+  cooldownMin: 30,
   maxMovesPerPass: 4,
-  maxMovesPerMatch: 80,
-  tagSplitAt: 8,
-  smallTagMax: 6,
-  tagSlack: 3,
-  severeCount: 3,
-  severeElo: 150,
-  skipLead: 0,
-  nearCap: 40,
+  maxMovesPerMatch: 100,
+  tagSplitAt: 4,
+  smallTagMax: 1,
+  tagSlack: 0,
+  severeCount: 2,
+  severeElo: 400,
+  skipLead: 1,
+  nearCap: 1,
+  afkKickMin: 8,
+  clanOpposeSec: 30,
   whisper: "FOB: переведены на {team} ради баланса. Назад нельзя — 1× вернём, 2× кик.",
 };
 
@@ -173,7 +180,7 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
   const whisper = String(body.whisper ?? base.whisper).replace(/\s+/g, " ").trim().slice(0, 180);
   return {
     enabled: body.enabled === true,
-    playable: normalizePlayable(body.playable),
+    playable: Array.isArray(body.playable) ? normalizePlayable(body.playable) : base.playable,
     minPlayers: clampInt(body.minPlayers, 0, 120, base.minPlayers),
     countGap: clampInt(body.countGap, 0, 40, base.countGap),
     sideCap: clampInt(body.sideCap, 8, 64, base.sideCap),
@@ -197,6 +204,8 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     severeElo: clampInt(body.severeElo, 40, 500, base.severeElo),
     skipLead: clampInt(body.skipLead, 0, 5000, base.skipLead),
     nearCap: clampInt(body.nearCap, 0, 500, base.nearCap),
+    afkKickMin: clampInt(body.afkKickMin, 0, 120, base.afkKickMin),
+    clanOpposeSec: clampInt(body.clanOpposeSec, 0, 600, base.clanOpposeSec),
     whisper: whisper || base.whisper,
   };
 }
@@ -234,8 +243,10 @@ export function planBalance(input: {
   movesThisMatch: number;
   /** Уже сделанные в этом матче переводы reason=score (включая встречные). */
   scoreMovesThisMatch?: number;
-  /** Сколько минут идёт матч (по match_clock). */
+  /** Сколько минут идёт матч (по match_clock / сеансу). */
   matchAgeMin?: number;
+  /** Точнее секунд с старта сеанса АБ (для clanOpposeSec). */
+  matchAgeSec?: number;
   held: { count: number; tag: number; elo: number };
 }): BalancePlan {
   const settings = input.settings;
@@ -251,13 +262,26 @@ export function planBalance(input: {
   const exilePool = players.filter((player) => factionKeys.has(player.side) && !playableKeys.has(player.side));
   if (onPlayable.length + exilePool.length < settings.minPlayers) return empty("На сторонах мало людей, баланс ждёт.");
   const matchAge = Math.max(0, Number(input.matchAgeMin) || 0);
+  const matchAgeSec = Math.max(
+    0,
+    Number.isFinite(Number(input.matchAgeSec)) ? Number(input.matchAgeSec) : matchAge * 60,
+  );
   const scores = sides.map((side) => side.score);
   const lead = spread(scores);
   const inGrace = settings.startGraceMin > 0 && matchAge < settings.startGraceMin;
   // Пауза старта: мелкий перекос терпим (загрузка), крупный 21 vs 44 всё же ровняем.
   // С Manticore уводим даже в паузе — третья сторона неиграбельна.
   const graceCountFloor = Math.max(8, settings.severeCount * 2);
-  if (inGrace && gaps.count < graceCountFloor && !exilePool.length) {
+  // Пауза старта: без массовых score/tag; count при катастрофе и ELO среди «на базе» — можно.
+  const softOnly = inGrace;
+  const clanOpposeReady = settings.clanOpposeSec > 0 && matchAgeSec >= settings.clanOpposeSec;
+  if (
+    inGrace
+    && gaps.count < graceCountFloor
+    && !exilePool.length
+    && gaps.elo < settings.eloGap
+    && !clanOpposeReady
+  ) {
     const left = Math.max(1, Math.ceil(settings.startGraceMin - matchAge));
     return empty(`Матч только начался, переводы через ${left} мин — успейте загрузиться.`);
   }
@@ -271,8 +295,9 @@ export function planBalance(input: {
   // Лимит матча режет только count/tag/elo. С неиграбельной стороны (зелёные и т.п.) уводим всегда.
   const room = settings.maxMovesPerMatch - Math.max(0, input.movesThisMatch);
   // Большой перепад людей — больше за проход (настройка maxMovesPerPass — мягкий режим).
+  // Катастрофа по людям — пачка за проход, но не «пылесос» на 20+ (ломало 50/50 и жгло закуп).
   const passCap = gaps.count >= graceCountFloor
-    ? Math.max(settings.maxMovesPerPass, Math.min(24, Math.ceil(gaps.count / 2)))
+    ? Math.max(settings.maxMovesPerPass, Math.min(12, Math.ceil(gaps.count / 2)))
     : settings.maxMovesPerPass;
 
   const placed = new Map(players.map((player) => [player.steamId, player.side]));
@@ -307,14 +332,21 @@ export function planBalance(input: {
     }
     // Уже давно в матче — не трогаем (закуп/игра). 3-ю сторону выше уже пропустили.
     if (player.minutes >= settings.fieldLockMin) return false;
-    // Выравнивание людей (±countGap) важнее закупа: иначе 61 vs 35 залипает.
-    // Сироту тега тоже тянем сразу к большинству (KRIG 1 vs 5).
-    // waitDeath остаётся для score/elo и обычного дележа тегов.
-    if (settings.waitDeath && !player.deadOk && reason !== "count") return false;
+    const catastrophic = gaps.count >= graceCountFloor;
+    // waitDeath: одетых с поля не жжём — и для count тоже. Без смерти: база, либо свежие при катастрофе.
+    if (settings.waitDeath && !player.deadOk) {
+      if (reason === "count") {
+        if (!(atBase(player) || (catastrophic && player.minutes < settings.freshMin))) return false;
+      } else if (atBase(player) && (reason === "elo" || reason === "tag")) {
+        // На базе ещё нет закупа: ELO на старте и встречные для сведения друзей — ок.
+      } else {
+        return false;
+      }
+    }
     // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
-    // Сироту тега всё же возвращаем к своим даже после недавнего перевода.
+    // Сироту тега возвращаем к своим только если не разъедем 50/50 (см. reunite).
     if (player.cooled) {
-      if (reason === "tag") return true;
+      if (reason === "tag") return atBase(player) || Boolean(player.deadOk) || !settings.waitDeath;
       return reason === "count" && gaps.count >= settings.severeCount;
     }
     // VIP mid-match не трогаем ради тегов/очков/ELO. Пачку для score/elo не рвём;
@@ -459,13 +491,65 @@ export function planBalance(input: {
   budget = Math.max(0, passCap - usedExile);
   if (!needCount) {
     budget = Math.min(budget, Math.max(0, room));
-    if (budget <= 0) {
+    if (budget <= 0 && !clanOpposeReady) {
       if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
       return empty("Лимит переводов на этот матч исчерпан.");
     }
   }
-  // В паузе старта — только люди (и уже сделанный exile), без обменов по очкам/ELO/тегам.
-  const softOnly = inGrace;
+
+  /**
+   * Кланы друг против друга: на одной стороне A > B → весь B на другую.
+   * Ждём clanOpposeSec после старта (выбор сторон), потом каждый тик пока есть такие пары.
+   * Не режем waitDeath — это разовая расстановка пачек, не mid-fight пил.
+   */
+  if (clanOpposeReady && sides.length >= 2) {
+    const opposeBudget = Math.max(budget, Math.min(40, settings.maxMovesPerPass * 6));
+    budget = Math.max(budget, opposeBudget);
+    let guard = 0;
+    while (budget > 0 && guard < 12) {
+      guard += 1;
+      let moved = false;
+      for (const home of sides) {
+        const away = sides.find((side) => side.key !== home.key);
+        if (!away) continue;
+        const buckets = new Map<string, BalancePlayer[]>();
+        for (const player of on(home.key)) {
+          if (!player.tag || taken.has(player.steamId) || player.pending) continue;
+          const list = buckets.get(player.tag) ?? [];
+          list.push(player);
+          buckets.set(player.tag, list);
+        }
+        const ranked = [...buckets.entries()]
+          .map(([tag, group]) => ({ tag, group, n: group.length }))
+          .filter((row) => row.n >= 1)
+          .sort((left, right) => right.n - left.n || left.tag.localeCompare(right.tag));
+        if (ranked.length < 2) continue;
+        const leader = ranked[0];
+        for (const smaller of ranked.slice(1)) {
+          if (leader.n <= smaller.n) continue;
+          // Весь клан B: и тех, кто уже на home, и случайных на away не трогаем повторно.
+          const whole = players.filter((player) => (
+            player.tag === smaller.tag
+            && !taken.has(player.steamId)
+            && !player.pending
+            && (placed.get(player.steamId) || player.side) === home.key
+          ));
+          if (!whole.length) continue;
+          if (on(away.key).length + whole.length > settings.sideCap) continue;
+          if (budget < whole.length) continue;
+          const detail = (
+            `кланы: [${leader.tag}] ${leader.n} > [${smaller.tag}] ${smaller.n} на ${nameOf(home.key)}`
+            + ` → [${smaller.tag}] целиком на ${nameOf(away.key)}`
+          );
+          for (const player of whole) apply(player, away.key, "tag", detail);
+          moved = true;
+          break;
+        }
+        if (moved) break;
+      }
+      if (!moved) break;
+    }
+  }
 
   function pickReturnees(side: string, count: number, reason: BalanceReason, join: string) {
     // Встречными не берём VIP и пачку клана — иначе FOB уезжают «встречкой», сироты тянут обратно.
@@ -614,45 +698,8 @@ export function planBalance(input: {
     waited = `По очкам отрыв ${lead}, ждём слот на обмен опытом.`;
   }
 
-  // Сироты тега: большинство на одной стороне, 1–2 на другой → к своим (как Jabba один против пачки FOB).
-  // Напрямую через apply: moveGroup при почти равных 44/43 не улучшает разрыв людей и
-  // требует встречный обмен, а waitDeath его глушит — сирота KRIG залипает на чужой стороне.
-  if (!softOnly && budget > 0) {
-    const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
-    for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
-      if (budget < 1) break;
-      const bySide = sides.map((side) => ({
-        key: side.key,
-        people: on(side.key).filter((player) => player.tag === tag),
-      })).sort((left, right) => right.people.length - left.people.length || left.key.localeCompare(right.key));
-      const home = bySide[0];
-      const away = bySide[bySide.length - 1];
-      if (!home || !away || home.key === away.key) continue;
-      const majority = home.people.length;
-      const orphans = away.people.length;
-      if (majority < 3 || orphans < 1 || orphans > 2 || majority < orphans * 2) continue;
-      if (on(home.key).length >= settings.sideCap) continue;
-      const stray = away.people
-        .filter((player) => {
-          if (taken.has(player.steamId) || player.pending) return false;
-          return true;
-        })
-        .sort((left, right) => left.steamId.localeCompare(right.steamId));
-      for (const person of stray) {
-        if (budget < 1 || on(home.key).length >= settings.sideCap) break;
-        if (placed.get(person.steamId) !== away.key) continue;
-        apply(
-          person,
-          home.key,
-          "tag",
-          `тег [${tag}] ${orphans} сирот против ${majority}, тянем к своим`,
-        );
-      }
-    }
-  }
-
-  // Друзья / мелкий тег (2..smallTagMax): одного оторванного к своим в рамках ±countGap
-  // (или обмен на человека без пачки). Пары вроде [BCE] 1↔1 классическим сиротам не попадали.
+  // Друзья / сироты тега: к своим только если ±countGap и sideCap держатся.
+  // Раньше сирот тянули apply() в обход — так и получалось 60/40 «к победителям».
   if (!softOnly && budget > 0) {
     const gapAfter = (from: string, to: string) => spread(sides.map((side) => {
       let count = on(side.key).length;
@@ -660,32 +707,43 @@ export function planBalance(input: {
       if (side.key === to) count += 1;
       return count;
     }));
-    const reuniteFriend = (mover: BalancePlayer, from: string, to: string, tag: string) => {
+    const reuniteSafe = (mover: BalancePlayer, from: string, to: string, detail: string) => {
       if (budget < 1 || from === to || on(to).length >= settings.sideCap) return false;
       if (placed.get(mover.steamId) !== from || taken.has(mover.steamId) || mover.pending) return false;
+      if (!movable(mover, "tag")) return false;
       const oldGap = countGapNow();
       const nextGap = gapAfter(from, to);
-      if (nextGap <= settings.countGap || nextGap < oldGap) {
-        apply(mover, to, "tag", `тег [${tag}] друзей держим вместе`);
+      // Не раздуваем перепад людей и не ломаем уже нормальный ±countGap.
+      if (nextGap <= settings.countGap && (oldGap > settings.countGap || nextGap <= oldGap)) {
+        apply(mover, to, "tag", detail);
+        return true;
+      }
+      if (nextGap < oldGap && nextGap <= settings.countGap + 1) {
+        apply(mover, to, "tag", detail);
         return true;
       }
       if (budget < 2) return false;
       const back = preferCountMove(
         on(to).filter((row) => (
-          !taken.has(row.steamId) && !row.pending && !withFriend(row) && row.steamId !== mover.steamId
+          movable(row, "tag")
+          && !withFriend(row)
+          && !row.vip
+          && row.steamId !== mover.steamId
         )),
+        to,
+        from,
       );
       if (!back) return false;
-      apply(mover, to, "tag", `тег [${tag}] друзей держим вместе`);
-      apply(back, from, "tag", "встречный, чтобы свести друзей и не разъехать людей");
+      // Встречный тоже не должен сажать сторону выше потолка.
+      if (on(from).length >= settings.sideCap) return false;
+      apply(mover, to, "tag", detail);
+      apply(back, from, "tag", "встречный, чтобы свести друзей и не разъехать 50/50");
       return true;
     };
 
     const tags = [...new Set(players.map((player) => player.tag).filter(Boolean))];
     for (const tag of tags.sort((left, right) => left.localeCompare(right))) {
       if (budget < 1) break;
-      const total = tagSize(tag);
-      if (total < 2 || total > settings.smallTagMax) continue;
       const bySide = sides.map((side) => ({
         key: side.key,
         people: on(side.key).filter((player) => player.tag === tag),
@@ -693,29 +751,49 @@ export function planBalance(input: {
       const home = bySide[0];
       const away = bySide.find((row) => row.key !== home?.key && row.people.length > 0);
       if (!home || !away) continue;
-      // Крупные сироты (≥3) уже стянуты выше.
+      const majority = home.people.length;
+      const orphans = away.people.length;
+      const total = tagSize(tag);
+
+      // Крупные сироты: 1–2 против ≥3.
+      if (majority >= 3 && orphans >= 1 && orphans <= 2 && majority >= orphans * 2) {
+        const stray = away.people
+          .filter((row) => !taken.has(row.steamId) && !row.pending)
+          .sort((left, right) => left.steamId.localeCompare(right.steamId));
+        for (const person of stray) {
+          if (budget < 1) break;
+          reuniteSafe(
+            person,
+            away.key,
+            home.key,
+            `тег [${tag}] ${orphans} сирот против ${majority}, тянем к своим без ломки 50/50`,
+          );
+        }
+        continue;
+      }
+
+      // Мелкий тег 2..smallTagMax: 1↔1 / 2↔1.
+      if (total < 2 || total > settings.smallTagMax) continue;
       if (home.people.length >= 3) continue;
       if (away.people.length !== 1 && home.people.length !== 1) continue;
 
-      // 1↔1: ведём с более полной стороны на более слабую.
       if (home.people.length === 1 && away.people.length === 1) {
         const lighter = on(home.key).length <= on(away.key).length ? home.key : away.key;
         const heavier = lighter === home.key ? away.key : home.key;
         const mover = (heavier === home.key ? home.people : away.people)
           .filter((row) => !taken.has(row.steamId) && !row.pending)
           .sort((left, right) => left.steamId.localeCompare(right.steamId))[0];
-        if (mover) reuniteFriend(mover, heavier, lighter, tag);
+        if (mover) reuniteSafe(mover, heavier, lighter, `тег [${tag}] друзей держим вместе`);
         continue;
       }
 
-      // 2↔1 / 1↔2: одиночку к двоим.
       const dest = home.people.length >= 2 ? home : away;
       const src = dest.key === home.key ? away : home;
       if (src.people.length !== 1 || dest.people.length < 2) continue;
       const mover = src.people
         .filter((row) => !taken.has(row.steamId) && !row.pending)
         .sort((left, right) => left.steamId.localeCompare(right.steamId))[0];
-      if (mover) reuniteFriend(mover, src.key, dest.key, tag);
+      if (mover) reuniteSafe(mover, src.key, dest.key, `тег [${tag}] друзей держим вместе`);
     }
   }
 
@@ -736,7 +814,8 @@ export function planBalance(input: {
     waited = `По тегам разрыв ${gaps.tag}, ждём ещё ${Math.max(0, Math.ceil(settings.sustainSec - input.held.tag))} с.`;
   }
 
-  const eloReady = !softOnly && gaps.elo >= settings.eloGap && input.held.elo >= settings.sustainSec;
+  // На старте тоже сводим ELO (только «на базе» через movable). Mid-match — после sustain.
+  const eloReady = gaps.elo >= settings.eloGap && (softOnly || input.held.elo >= settings.sustainSec);
   if (eloReady && budget >= 2) {
     const ranked = [...sides].filter((side) => on(side.key).length).sort((left, right) => average(on(right.key)) - average(on(left.key)));
     const high = ranked[0];
