@@ -342,12 +342,10 @@ export function planBalance(input: {
   const atBase = (player: BalancePlayer) => player.minutes < settings.gearSafeMin;
 
   function movable(player: BalancePlayer, reason: BalanceReason) {
-    if (taken.has(player.steamId) || player.pending) return false;
+    if (taken.has(player.steamId) || player.pending || player.cooled) return false;
     // 3-я сторона (Manticore) уводим сразу — там играть нельзя, ждать смерть не нужно.
-    if (reason === "side") {
-      if (!player.cooled) return true;
-      return player.minutes < 3;
-    }
+    // Уже переведённого не берём повторно: кулдаун 30 минут, без исключений.
+    if (reason === "side") return true;
     // Уже давно в матче — не трогаем (закуп/игра). 3-ю сторону выше уже пропустили.
     if (player.minutes >= settings.fieldLockMin) return false;
     const catastrophic = gaps.count >= graceCountFloor;
@@ -360,12 +358,6 @@ export function planBalance(input: {
       } else {
         return false;
       }
-    }
-    // Недавний перевод: трогаем только при крупном перепаде людей (иначе снова теряют закуп).
-    // Сироту тега возвращаем к своим только если не разъедем 50/50 (см. reunite).
-    if (player.cooled) {
-      if (reason === "tag") return atBase(player) || Boolean(player.deadOk) || !settings.waitDeath;
-      return reason === "count" && gaps.count >= settings.severeCount;
     }
     // VIP mid-match не трогаем ради тегов/очков/ELO. Пачку для score/elo не рвём;
     // мелкий тег целиком (withFriend) для массы тегов можно — крупный клан уже не пилим.

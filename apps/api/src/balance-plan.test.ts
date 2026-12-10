@@ -150,12 +150,11 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Крупный перепад — кулдаун обходим, иначе 30 vs 20 зависает.
+  // Даже крупный перепад не снимает кулдаун: того же человека только через 30 минут.
   const cooled = fill(30, "lonestar", 1, { cooled: true, minutes: 30 });
   const other = fill(20, "valkyra", 40, { minutes: 30 });
   const result = plan([...cooled, ...other], { countGap: 1, severeCount: 3, maxMovesPerPass: 4 });
-  assert.ok(result.moves.length >= 1);
-  assert.equal(result.moves.every((move) => move.reason === "count"), true);
+  assert.equal(result.moves.length, 0);
 }
 
 {
@@ -284,12 +283,11 @@ assert.equal(tagFromName("Волк"), "");
 }
 
 {
-  // Только что сел на 3-ю после перевода — уводим, закупа ещё нет.
+  // Уже переводили — даже с 3-й стороны не берём, пока не выйдут 30 минут.
   const home = [...fill(4, "lonestar", 1), ...fill(4, "valkyra", 20)];
   const exile = [person(40, { side: "manticore", cooled: true, minutes: 1 })];
   const result = plan([...home, ...exile], { maxMovesPerPass: 2, minPlayers: 4 });
-  assert.equal(result.moves.length, 1);
-  assert.equal(result.moves[0].reason, "side");
+  assert.equal(result.moves.length, 0);
 }
 
 {
@@ -557,9 +555,7 @@ assert.equal(tagFromName("Волк"), "");
     fieldLockMin: 99,
   });
   const moved = result.moves.find((move) => move.steamId === orphan.steamId);
-  assert.ok(moved, "orphan should move");
-  assert.equal(moved?.to, "valkyra");
-  assert.equal(moved?.reason, "tag");
+  assert.equal(moved, undefined);
 }
 
 {

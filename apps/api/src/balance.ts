@@ -52,6 +52,7 @@ type Scene = {
   movesThisMatch: number;
   scoreMovesThisMatch: number;
   matchAgeMin: number;
+  matchAgeSec: number;
   sessionKey: string;
 };
 
@@ -104,6 +105,8 @@ function collectReturns(scene: Scene): { moves: BalanceMove[]; kicks: KickJob[] 
     const player = scene.players.find((row) => row.steamId === steamId);
     if (!player) continue;
     if (player.side === pin.stay) continue;
+    // Повторный перевод того же человека — только после cooldownMin. Возврат тоже перевод.
+    if (player.cooled) continue;
     // White / слот выбора тоже считаем уходом с назначенной стороны.
     if (pin.strikes >= 1) {
       kicks.push({ steamId, name: player.name, message: NOTICE_KICK });
@@ -141,6 +144,7 @@ function touchAbSession(map: string, scores: number[]) {
   if (reset) {
     abSession = { map: mapKey, startedAt: now, lastMaxScore: maxScore, key: `${mapKey}:${now}` };
     deathWatch.clear();
+    afkWatch.clear();
   } else if (abSession) {
     abSession.lastMaxScore = Math.max(abSession.lastMaxScore, maxScore);
   }
@@ -148,6 +152,7 @@ function touchAbSession(map: string, scores: number[]) {
   return {
     sessionKey: session.key,
     matchAgeMin: Math.max(0, (now - session.startedAt) / 60_000),
+    matchAgeSec: Math.max(0, (now - session.startedAt) / 1000),
     /** Только что сменилась карта/счёт (не холодный старт процесса). */
     mapFresh: reset && Boolean(had),
     coldStart: reset && !had,
@@ -234,13 +239,63 @@ function rosterRows(raw: unknown) {
     const steamId = String(row.steamId || "").trim();
     if (!/^\d{17}$/.test(steamId)) return [];
     const deaths = Number(row.deaths);
+    const kills = Number(row.kills);
+    const rawScore = row.score ?? row.points;
+    const score = Number(rawScore);
     return [{
       steamId,
       name: String(row.name || "").trim().slice(0, 80),
       faction: String(row.faction || "").trim().slice(0, 40),
       deaths: Number.isFinite(deaths) && deaths > 0 ? Math.floor(deaths) : 0,
+      kills: Number.isFinite(kills) && kills > 0 ? Math.floor(kills) : 0,
+      score: Number.isFinite(score) ? Math.floor(score) : 0,
     }];
   });
+}
+
+/** AFK: нет роста kills/deaths/score дольше afkKickMin. */
+const afkWatch = new Map<string, { stamp: string; since: number; name: string }>();
+let lastActivity: Array<{ steamId: string; name: string; kills: number; deaths: number; score: number }> = [];
+
+function collectAfkKicks(
+  rows: Array<{ steamId: string; name: string; kills: number; deaths: number; score: number }>,
+  afkKickMin: number,
+): KickJob[] {
+  if (afkKickMin <= 0) {
+    afkWatch.clear();
+    return [];
+  }
+  const now = Date.now();
+  const seen = new Set<string>();
+  const kicks: KickJob[] = [];
+  const needMs = Math.max(1, afkKickMin) * 60_000;
+  for (const row of rows) {
+    seen.add(row.steamId);
+    const stamp = `${row.kills}:${row.deaths}:${row.score}`;
+    const prev = afkWatch.get(row.steamId);
+    if (!prev || prev.stamp !== stamp) {
+      afkWatch.set(row.steamId, { stamp, since: now, name: row.name });
+      continue;
+    }
+    if (now - prev.since >= needMs) {
+      kicks.push({
+        steamId: row.steamId,
+        name: row.name,
+        message: `FOB: AFK ${afkKickMin}+ мин без активности — кик, место нужно играющим`,
+      });
+      // Не спамим: следующий кик только после новой активности / релога.
+      afkWatch.set(row.steamId, { stamp, since: now, name: row.name });
+    }
+  }
+  for (const id of [...afkWatch.keys()]) {
+    if (!seen.has(id)) afkWatch.delete(id);
+  }
+  if (afkWatch.size > 800) {
+    for (const id of [...afkWatch.keys()]) {
+      if (!seen.has(id)) afkWatch.delete(id);
+    }
+  }
+  return kicks;
 }
 
 export function noteRosterDeaths(rows: Array<{ steamId: string; deaths: number }>) {
@@ -281,7 +336,7 @@ export function resetDeathWatch() {
 
 async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   let factionRows: Array<{ name: string; score: number }> = [];
-  let roster: Array<{ steamId: string; name: string; faction: string; deaths: number }> = [];
+  let roster: Array<{ steamId: string; name: string; faction: string; deaths: number; kills: number; score: number }> = [];
   let mapHint = "";
   let scoreCap = 0;
   let executor: Scene["executor"] = "bot";
@@ -325,6 +380,13 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     canMoveNote = "Состав присылает бот. Переводы уйдут через него.";
   }
   noteRosterDeaths(roster);
+  lastActivity = roster.map((row) => ({
+    steamId: row.steamId,
+    name: row.name,
+    kills: row.kills,
+    deaths: row.deaths,
+    score: row.score,
+  }));
   const named = (key: PlayableSide) => PLAYABLE_OPTIONS.find((row) => row.key === key)?.name || key;
   const scoreOf = (key: PlayableSide) => {
     const row = factionRows.find((faction) => sideKeyOf(faction.name) === key);
@@ -377,15 +439,20 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
   const clockTrusted = Boolean(liveId && clockAge != null && (!liveMap || !clockMap || clockMap === liveMap
     || /^(russia|europe|northamerica|kavkazi|america)$/i.test(clockMap)));
   let matchAgeMin = session.matchAgeMin;
+  let matchAgeSec = session.matchAgeSec;
   if (session.mapFresh) {
     matchAgeMin = session.matchAgeMin;
+    matchAgeSec = session.matchAgeSec;
   } else if (clockTrusted && clockAge != null && !(session.coldStart && clockAge < 10)) {
     // Холодный рестарт Node посреди матча — берём возраст из clock, не заново 5 мин паузы.
     matchAgeMin = clockAge;
+    matchAgeSec = Math.max(session.matchAgeSec, clockAge * 60);
   } else if (!session.coldStart) {
     matchAgeMin = session.matchAgeMin;
+    matchAgeSec = session.matchAgeSec;
   } else if (clockTrusted && clockAge != null) {
     matchAgeMin = clockAge;
+    matchAgeSec = Math.max(session.matchAgeSec, clockAge * 60);
   }
   const ids = roster.map((player) => player.steamId);
   const eloRows = ids.length
@@ -480,6 +547,7 @@ async function loadScene(settings: BalanceSettings): Promise<Scene | null> {
     movesThisMatch: Number(counted[0]?.n) || 0,
     scoreMovesThisMatch: Number(scoreCounted[0]?.n) || 0,
     matchAgeMin,
+    matchAgeSec,
     sessionKey: session.sessionKey,
   };
 }
@@ -632,9 +700,16 @@ async function run(act: boolean) {
     score: Math.round(heldSeconds(gaps.score > settings.scoreGap, "score")),
   };
   const returns = collectReturns(scene);
+  const afkKicks = collectAfkKicks(lastActivity, settings.afkKickMin);
+  // Не кикаем AFK тех, кого сейчас возвращаем/пиним — сначала сторона.
+  const pinned = new Set(returns.moves.map((move) => move.steamId));
+  const kicks = [
+    ...returns.kicks,
+    ...afkKicks.filter((job) => !pinned.has(job.steamId) && !returns.kicks.some((row) => row.steamId === job.steamId)),
+  ];
   const locked = new Set([
     ...returns.moves.map((move) => move.steamId),
-    ...returns.kicks.map((job) => job.steamId),
+    ...kicks.map((job) => job.steamId),
   ]);
   const planned = planBalance({
     settings,
@@ -646,17 +721,18 @@ async function run(act: boolean) {
     movesThisMatch: scene.movesThisMatch,
     scoreMovesThisMatch: scene.scoreMovesThisMatch,
     matchAgeMin: scene.matchAgeMin,
+    matchAgeSec: scene.matchAgeSec,
     held,
   });
   const moves = [...returns.moves, ...planned.moves];
   const prefix = settings.enabled ? "" : "Баланс выключен, это только расчёт. ";
   const noteBits = [planned.note];
   if (returns.moves.length) noteBits.unshift(`возврат ${returns.moves.length}`);
-  if (returns.kicks.length) noteBits.unshift(`кик ${returns.kicks.length}`);
-  lastPlan = { at: Date.now(), scene, moves, kicks: returns.kicks };
+  if (kicks.length) noteBits.unshift(`кик ${kicks.length}`);
+  lastPlan = { at: Date.now(), scene, moves, kicks };
   view = paint(scene, `${prefix}${noteBits.filter(Boolean).join(" · ")}`.trim(), moves, held);
   if (!act || !settings.enabled || scene.executor === "bot") return "";
-  if (!moves.length && !returns.kicks.length) return "";
+  if (!moves.length && !kicks.length) return "";
   if (!scene.canMove) {
     if (scene.matchId && !blockedLogged.has(scene.matchId)) {
       blockedLogged.add(scene.matchId);
@@ -668,7 +744,7 @@ async function run(act: boolean) {
     return "";
   }
   let done = 0;
-  for (const job of returns.kicks) {
+  for (const job of kicks) {
     if (await applyKick(scene, job)) done += 1;
   }
   for (const move of moves) {
