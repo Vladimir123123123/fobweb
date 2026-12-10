@@ -1,7 +1,22 @@
-import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createWriteStream, writeFileSync } from "node:fs";
+import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { sql } from "./db.js";
+
+// Падение по памяти пишет в текущую папку файл core на гигабайты и забивает диск.
+try {
+  writeFileSync("/proc/self/coredump_filter", "0");
+} catch {
+  // На Windows /proc нет.
+}
+try {
+  spawnSync("prlimit", ["--pid", String(process.pid), "--core=0"], { stdio: "ignore" });
+} catch {
+  // В контейнере может не быть prlimit.
+}
 
 const TABLES = [
   "users",
@@ -18,9 +33,6 @@ const TABLES = [
   "squad_promos",
   "presence_days",
   "events",
-  "builds",
-  "build_votes",
-  "build_notes",
   "guides",
   "community",
   "shop_settings",
@@ -53,6 +65,10 @@ const TABLES = [
 ];
 
 const KEEP = 7;
+const PAGE = 400;
+// Каждое убийство — строка. SELECT всей таблицы в память раздувает процесс до гигабайта,
+// V8 делает abort, и ядро оставляет файл core. Эти строки и так живут в MySQL.
+const SKIP = new Set(["server_kills"]);
 
 function literal(value: unknown) {
   if (value === null || value === undefined) return "NULL";
@@ -66,14 +82,33 @@ function literal(value: unknown) {
   return `'${String(value).replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
 }
 
+function writeChunk(stream: ReturnType<typeof createWriteStream>, chunk: string) {
+  return new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => {
+      stream.off("drain", done);
+      reject(error);
+    };
+    const done = () => {
+      stream.off("error", onError);
+      resolve();
+    };
+    stream.once("error", onError);
+    if (stream.write(chunk)) done();
+    else stream.once("drain", done);
+  });
+}
+
 export async function dumpDatabase() {
   const dir = fileURLToPath(new URL("../data/backups", import.meta.url));
   await mkdir(dir, { recursive: true });
-  const lines = ["BEGIN;"];
+  const stamp = new Date().toISOString().slice(0, 10);
+  const file = join(dir, `wardogs-${stamp}.sql`);
+  const out = createWriteStream(file);
+  await writeChunk(out, "BEGIN;\n");
   for (const table of TABLES) {
-    if (!/^[a-z_]+$/.test(table)) continue;
-    const columns = await sql<{ column_name: string; extra: string }[]>`
-      SELECT column_name, extra
+    if (!/^[a-z_]+$/.test(table) || SKIP.has(table)) continue;
+    const columns = await sql<{ column_name: string }[]>`
+      SELECT column_name
       FROM information_schema.columns
       WHERE table_schema = DATABASE() AND table_name = ${table}
       ORDER BY ordinal_position
@@ -81,17 +116,32 @@ export async function dumpDatabase() {
     if (!columns.length) continue;
     const names = columns.map((column) => column.column_name);
     const listed = names.map((name) => `\`${name}\``).join(", ");
-    const rows = await sql.unsafe(`SELECT ${listed} FROM \`${table}\``);
-    if (!rows.length) continue;
-    for (const row of rows) {
-      const values = names.map((name) => literal(row[name])).join(", ");
-      lines.push(`INSERT INTO \`${table}\` (${listed}) VALUES (${values});`);
+    const keys = await sql<{ column_name: string }[]>`
+      SELECT column_name
+      FROM information_schema.key_column_usage
+      WHERE table_schema = DATABASE() AND table_name = ${table} AND constraint_name = 'PRIMARY'
+      ORDER BY ordinal_position
+    `;
+    const order = (keys.length ? keys : columns).map((column) => `\`${column.column_name}\``).join(", ");
+    let offset = 0;
+    for (;;) {
+      const rows = await sql.unsafe<Array<Record<string, unknown>>>(
+        `SELECT ${listed} FROM \`${table}\` ORDER BY ${order} LIMIT ${PAGE} OFFSET ${offset}`,
+      );
+      if (!rows.length) break;
+      let block = "";
+      for (const row of rows) {
+        const values = names.map((name) => literal(row[name])).join(", ");
+        block += `INSERT INTO \`${table}\` (${listed}) VALUES (${values});\n`;
+      }
+      await writeChunk(out, block);
+      if (rows.length < PAGE) break;
+      offset += PAGE;
     }
   }
-  lines.push("COMMIT;");
-  const stamp = new Date().toISOString().slice(0, 10);
-  const file = join(dir, `wardogs-${stamp}.sql`);
-  await writeFile(file, lines.join("\n"));
+  await writeChunk(out, "COMMIT;\n");
+  out.end();
+  await finished(out);
 
   const files = await readdir(dir);
   const dumps = await Promise.all(files.filter((name) => name.endsWith(".sql")).map(async (name) => ({
