@@ -8,6 +8,31 @@ import { cleanSide, sideKeyOf } from "./sides.js";
 import { liveServer } from "./server-live.js";
 import { steamProfile, wardogsHours } from "./steam.js";
 
+let combatTail: Promise<void> = Promise.resolve();
+
+/** Опрос RCON и полный пересчёт киллов не пишут server_combat одновременно. */
+function combatTurn<T>(job: () => Promise<T>): Promise<T> {
+  const run = combatTail.then(job, job);
+  combatTail = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function isDeadlock(error: unknown) {
+  const row = error as { code?: string; errno?: number; message?: string };
+  return row?.code === "ER_LOCK_DEADLOCK" || row?.errno === 1213 || /Deadlock found/i.test(String(row?.message || ""));
+}
+
+async function tryAgain<T>(job: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await job();
+    } catch (error) {
+      if (!isDeadlock(error) || attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+    }
+  }
+}
+
 const HOT_KILLS = 15;
 const TEN_MINUTES = 10 * 60 * 1000;
 const PUSH_TTL = 5 * 60 * 1000;
@@ -329,6 +354,10 @@ export async function ingestCombat(): Promise<number> {
     /* баланс мог ещё не подняться */
   }
   void refreshHours(players.map((player) => player.steamId));
+  return combatTurn(() => tryAgain(() => writeRoster(players)));
+}
+
+async function writeRoster(players: RosterPlayer[]) {
   const gained = new Map<string, number>();
   for (const player of players) {
     const existing = await sql<Array<{ kills: number; deaths: number; match_kills: number; match_deaths: number; persona: string | null; avatar: string | null }>>`
@@ -370,12 +399,16 @@ export async function ingestCombat(): Promise<number> {
     gained.set(player.steamId, applyMatchDelta(0, prior?.match_kills ?? 0, player.kills).lifetime);
   }
   await notePresence(players.map((player) => player.steamId), gained);
-  await reconcileCombat(players.map((player) => player.steamId));
+  await reconcileNow(players.map((player) => player.steamId));
   return players.length;
 }
 
 /** Убийства и смерти на сервере — из событий киллфида, не из накопленного счётчика RCON. */
-export async function reconcileCombat(steamIds?: string[]) {
+export function reconcileCombat(steamIds?: string[]) {
+  return combatTurn(() => tryAgain(() => reconcileNow(steamIds)));
+}
+
+async function reconcileNow(steamIds?: string[]) {
   const limit = steamIds?.filter((id) => /^\d{17}$/.test(id));
   const where = limit?.length ? ` AND c.steam_id IN (${limit.map(() => "?").join(", ")})` : "";
   const params = limit ?? [];
