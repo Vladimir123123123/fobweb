@@ -31,6 +31,8 @@ function settings(patch: Partial<BalanceSettings> = {}): BalanceSettings {
     tagSlack: 3,
     severeCount: 3,
     severeElo: 150,
+    staffUntil: 0,
+    refillTo: 0,
     ...patch,
   };
 }
@@ -781,6 +783,57 @@ assert.equal(tagFromName("Волк"), "");
   const moved = ready.moves.filter((move) => move.tag === "KRIG");
   assert.equal(moved.length, 3);
   assert.ok(moved.every((move) => move.to === "valkyra" && move.reason === "tag"));
+}
+
+{
+  // До 90 человек ровняем число, но не тех, кто уже закупился. Деньги на смене стороны сгорают.
+  const geared = [
+    ...fill(8, "valkyra", 1, { minutes: 8, elo: 1400, games: 20 }),
+    ...fill(4, "lonestar", 20, { minutes: 8, elo: 900, games: 20 }),
+  ];
+  const young = fill(2, "valkyra", 40, { minutes: 1, elo: 1000, games: 0 });
+  const result = plan([...geared, ...young], {
+    staffUntil: 90,
+    refillTo: 60,
+    gearSafeMin: 2,
+    countGap: 1,
+  });
+  assert.equal(result.moves.length, 2);
+  assert.ok(result.moves.every((move) => young.some((player) => player.steamId === move.steamId)));
+  assert.ok(result.moves.every((move) => move.to === "lonestar" && move.reason === "count"));
+}
+
+{
+  const cooled = person(1, { side: "valkyra", minutes: 1, cooled: true });
+  const rest = [
+    ...fill(6, "valkyra", 10, { minutes: 12 }),
+    ...fill(3, "lonestar", 30, { minutes: 12 }),
+  ];
+  const result = plan([cooled, ...rest], {
+    staffUntil: 90,
+    refillTo: 60,
+    gearSafeMin: 2,
+    countGap: 1,
+  });
+  assert.equal(result.moves.length, 0);
+  assert.match(result.note, /закуп/);
+}
+
+{
+  // После 90 дырку закрывает молодой, ветерана с закупом не трогаем. На 60 меньшая сторона стоп.
+  const young = fill(3, "valkyra", 1, { minutes: 1 });
+  const heavy = fill(67, "valkyra", 20, { minutes: 20, elo: 1500, games: 30 });
+  const light = fill(59, "lonestar", 200, { minutes: 20, elo: 900, games: 30 });
+  const result = plan([...young, ...heavy, ...light], {
+    staffUntil: 90,
+    refillTo: 60,
+    gearSafeMin: 2,
+    countGap: 1,
+    eloGap: 50,
+  });
+  assert.equal(result.moves.length, 1);
+  assert.equal(result.moves[0]?.to, "lonestar");
+  assert.ok(young.some((player) => player.steamId === result.moves[0]?.steamId));
 }
 
 console.log("balance-plan: ok");

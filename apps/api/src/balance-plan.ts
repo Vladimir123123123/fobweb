@@ -1,5 +1,7 @@
 /** Кого переводить между сторонами. Без базы и без сервера — так правила можно прогнать отдельно.
  *
+ * До staffUntil людей — только число на сторонах, и только кто ещё без закупа.
+ * Дальше молодых докидываем на меньшую сторону, пока на ней меньше refillTo.
  * Люди (±countGap): сторона не выше sideCap. Сироты тегов / друзья — только если перепад людей
  * не разъедется; иначе встречный обмен. Никогда не тянем к своим «через» 50/50.
  * waitDeath: одетых с поля (не на базе) не трогаем без смерти — и для count тоже.
@@ -52,6 +54,17 @@ export type BalanceSettings = {
   /** Минут без убийств/смертей/очков → кик. 0 — выключено. */
   afkKickMin: number;
   /**
+   * Пока на сервере меньше стольких людей — стадия набора.
+   * Ровняем только число на сторонах и только тех, кто ещё без закупа.
+   * 0 — выкл, работают обычные правила.
+   */
+  staffUntil: number;
+  /**
+   * После набора молодых без закупа докидываем на меньшую сторону,
+   * пока на ней меньше стольких. 0 — выкл.
+   */
+  refillTo: number;
+  /**
    * Секунд после старта матча: если на одной стороне клан A больше клана B —
    * весь B переводим на другую сторону. 0 — выключено.
    */
@@ -86,6 +99,8 @@ export const BALANCE_DEFAULTS: BalanceSettings = {
   skipLead: 1,
   nearCap: 1,
   afkKickMin: 8,
+  staffUntil: 90,
+  refillTo: 60,
   clanOpposeSec: 30,
   whisper: "FOB: переведены на {team} ради баланса. Назад нельзя — 1× вернём, 2× кик.",
 };
@@ -205,6 +220,8 @@ export function normalizeSettings(raw: unknown): BalanceSettings {
     skipLead: clampInt(body.skipLead, 0, 5000, base.skipLead),
     nearCap: clampInt(body.nearCap, 0, 500, base.nearCap),
     afkKickMin: clampInt(body.afkKickMin, 0, 120, base.afkKickMin),
+    staffUntil: clampInt(body.staffUntil, 0, 200, base.staffUntil),
+    refillTo: clampInt(body.refillTo, 0, 80, base.refillTo),
     clanOpposeSec: clampInt(body.clanOpposeSec, 0, 600, base.clanOpposeSec),
     whisper: whisper || base.whisper,
   };
@@ -287,7 +304,8 @@ export function planBalance(input: {
   }
   const freezeBalance = (settings.skipLead > 0 && lead >= settings.skipLead)
     || (settings.nearCap > 0 && input.scoreCap > 0 && Math.max(...scores) >= input.scoreCap - settings.nearCap);
-  if (freezeBalance && !exilePool.length) {
+  const shaping = settings.staffUntil > 0 && (input.players.length < settings.staffUntil || settings.refillTo > 0);
+  if (freezeBalance && !exilePool.length && !shaping) {
     return empty(settings.skipLead > 0 && lead >= settings.skipLead
       ? "Счёт разошёлся, людей не трогаем."
       : "Матч близок к концу, людей не трогаем.");
@@ -478,6 +496,51 @@ export function planBalance(input: {
     if (!home) break;
     const fromLabel = nameOf(player.side) || player.side || "вне сторон";
     apply(player, home.key, "side", `${fromLabel} → ${nameOf(home.key)}, перевес сторон ≤ 1`);
+  }
+  // До 90 человек — только число на сторонах, и только кто ещё без закупа.
+  // Дальше дырку закрывают тоже только молодые, и только пока на меньшей стороне меньше 60.
+  // Уже закупившегося не тащим: смена стороны сжигает деньги. Повторно не берём.
+  if (shaping) {
+    const staffing = input.players.length < settings.staffUntil;
+    const youngLimit = settings.gearSafeMin > 0 ? settings.gearSafeMin : 3;
+    const withoutKit = (player: BalancePlayer) => (
+      !taken.has(player.steamId)
+      && !player.pending
+      && !player.cooled
+      && player.minutes < youngLimit
+    );
+    const heaviest = () => [...sides].sort((left, right) => (
+      on(right.key).length - on(left.key).length || left.key.localeCompare(right.key)
+    ))[0];
+    const lightest = () => [...sides].sort((left, right) => (
+      on(left.key).length - on(right.key).length || left.key.localeCompare(right.key)
+    ))[0];
+    const destinationCap = staffing ? settings.sideCap : settings.refillTo;
+    let guard = 0;
+    let heldNote = "";
+    while (guard < 24 && budget > 0 && countGapNow() > settings.countGap) {
+      guard += 1;
+      const heavy = heaviest();
+      const light = lightest();
+      if (!heavy || !light || heavy.key === light.key) break;
+      if (!light || on(light.key).length >= destinationCap) break;
+      const person = preferCountMove(on(heavy.key).filter(withoutKit), heavy.key, light.key);
+      if (!person) {
+        heldNote = staffing
+          ? "Набор до 90: кто уже закупился, остаётся на своей стороне."
+          : "После набора двигаем только молодых без закупа.";
+        break;
+      }
+      const detail = staffing
+        ? `набор, людей ${on(heavy.key).length} против ${on(light.key).length}`
+        : `молодые на меньшую сторону, сейчас ${on(light.key).length} из ${destinationCap}`;
+      apply(person, light.key, "count", detail);
+    }
+    if (moves.length) return { moves, note: `К переводу ${moves.length}.`, gaps };
+    if (heldNote) return empty(heldNote);
+    return empty(staffing
+      ? "Набор: по людям уже ровно, закуп не трогаем."
+      : "Стороны ровные, либо меньшая уже набрана молодыми.");
   }
   if (freezeBalance) {
     if (moves.length) return { moves, note: `К переводу ${moves.length} с неиграбельной стороны.`, gaps };
