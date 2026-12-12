@@ -1,0 +1,15 @@
+---
+description: After finished bot work, commit and push the discord-bot branch so the host can pull it.
+alwaysApply: true
+---
+
+# Деплой бота
+
+Когда задача по этому боту сделана, сразу залей её в git. Отдельного запроса на деплой не жди.
+
+- Ветка `discord-bot`, remote `origin` (`https://github.com/Vladimir123123123/fobweb.git`).
+- Коммить только файлы этой задачи. `.env` и секреты не добавляй.
+- Автор коммита бери из `git log -1 --format="%an%n%ae"` и передавай через переменные окружения `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`. `git config` не меняй.
+- Пушить так: `git -c http.version=HTTP/1.1 push origin discord-bot`. Обычный `git push` с этой машины обрывается по таймауту.
+- Если изменений нет, пустой коммит не создавай.
+- Хостинг подтягивает ветку при запуске. После пуша напиши, что ветка обновлена и бота нужно перезапустить.

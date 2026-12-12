@@ -277,15 +277,11 @@ export const serverStructure: BotFunction = {
     let created = 0;
 
     const current = guild.roles.cache.find(
-      (role) => !role.managed && (role.name.toLowerCase() === "сервера" || /^\d+\s\|/.test(role.name)),
+      (role) =>
+        !role.managed &&
+        (role.name.toLowerCase() === "наш сервер" || role.name.toLowerCase() === "сервера" || /^\d+\s\|/.test(role.name)),
     );
-    const server = await placeRole(
-      guild,
-      current && /^\d+\s\|/.test(current.name) ? current.name : "СЕРВЕРА",
-      0xffffff,
-      current?.id ?? "",
-      false,
-    );
+    const server = await placeRole(guild, "НАШ СЕРВЕР", 0xffffff, current?.id ?? "", false);
     const admin = await placeRole(guild, "Администрация", 0xe74c3c, config.roleAdmin, true, ["Администратор"]);
     const senior = await placeRole(guild, "Старший Модератор", 0xe67e22, config.roleSeniorMod, true);
     const moderator = await placeRole(guild, "Модератор", 0xf39c12, config.roleMod, true);
@@ -327,7 +323,7 @@ export const serverStructure: BotFunction = {
     }
     for (const member of server.role.members.values()) {
       if (member.id === me?.id) continue;
-      await member.roles.remove(server.role, "Роль «СЕРВЕРА» только у бота").catch(() => undefined);
+      await member.roles.remove(server.role, "Роль «НАШ СЕРВЕР» только у бота").catch(() => undefined);
       await sleep(300);
     }
     await fold(guild, admin.role.id, ["Администрация", "Администратор"]);
