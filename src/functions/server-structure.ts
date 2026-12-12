@@ -1,61 +1,197 @@
-import { ChannelType, PermissionFlagsBits, type Guild, type GuildBasedChannel, type OverwriteResolvable } from "discord.js";
+import {
+  ChannelType,
+  PermissionFlagsBits,
+  PermissionsBitField,
+  type Guild,
+  type GuildBasedChannel,
+  type OverwriteResolvable,
+  type PermissionResolvable,
+} from "discord.js";
 import { config } from "../config.js";
 import type { BotFunction } from "../function.js";
 import { sleep } from "../util.js";
 
 const reason = "Структура сервера FOB";
 
-type Mode = "public" | "readonly" | "staff" | "clan";
+type Mode = "public" | "readonly" | "staff" | "clan" | "clan-talk";
+type Kind = ChannelType.GuildCategory | ChannelType.GuildText | ChannelType.GuildVoice | ChannelType.GuildForum;
 
-const talk = [
-  PermissionFlagsBits.ViewChannel,
+const see = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions];
+const write = [
+  ...see,
   PermissionFlagsBits.SendMessages,
-  PermissionFlagsBits.ReadMessageHistory,
-  PermissionFlagsBits.ManageMessages,
+  PermissionFlagsBits.AttachFiles,
+  PermissionFlagsBits.EmbedLinks,
+  PermissionFlagsBits.UseExternalEmojis,
   PermissionFlagsBits.CreatePublicThreads,
   PermissionFlagsBits.SendMessagesInThreads,
 ];
+const moderate = [...write, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ManageThreads];
+
+type Spec = {
+  name: string;
+  type: Kind;
+  parentId?: string;
+  envId?: string;
+  mode: Mode;
+  topic?: string;
+  aliases?: string[];
+};
+
+function titled(icon: string, name: string) {
+  return `${icon}・${name}`;
+}
 
 function overwrites(guild: Guild, mode: Mode): OverwriteResolvable[] | undefined {
   if (mode === "public") return undefined;
   const everyone = guild.roles.everyone.id;
   const staff = config.ticketStaffRoleId;
   const roster = config.roleRoster;
-  const bot = botAllow(guild);
+  const botId = guild.client.user?.id;
+  const bot: OverwriteResolvable | null = botId ? { id: botId, allow: moderate } : null;
   if (mode === "readonly") {
     const rows: OverwriteResolvable[] = [
       {
         id: everyone,
-        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory],
-        deny: [PermissionFlagsBits.SendMessages],
+        allow: see,
+        deny: [
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.CreatePublicThreads,
+          PermissionFlagsBits.CreatePrivateThreads,
+          PermissionFlagsBits.SendMessagesInThreads,
+        ],
       },
     ];
-    if (staff) {
-      rows.push({
-        id: staff,
-        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-      });
-    }
+    if (staff) rows.push({ id: staff, allow: write });
     if (bot) rows.push(bot);
     return rows;
   }
   const rows: OverwriteResolvable[] = [{ id: everyone, deny: [PermissionFlagsBits.ViewChannel] }];
-  if (staff) rows.push({ id: staff, allow: talk });
-  if (mode === "clan" && roster) {
-    rows.push({
-      id: roster,
-      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory],
-      deny: [PermissionFlagsBits.SendMessages],
-    });
+  if (staff) rows.push({ id: staff, allow: moderate });
+  if ((mode === "clan" || mode === "clan-talk") && roster) {
+    rows.push(
+      mode === "clan-talk"
+        ? { id: roster, allow: write }
+        : { id: roster, allow: see, deny: [PermissionFlagsBits.SendMessages] },
+    );
   }
   if (bot) rows.push(bot);
   return rows;
 }
 
-function botAllow(guild: Guild): OverwriteResolvable | null {
-  const botId = guild.client.user?.id;
-  if (!botId) return null;
-  return { id: botId, allow: talk };
+function pack(value: PermissionResolvable | readonly bigint[] | null | undefined) {
+  if (value == null) return 0n;
+  return new PermissionsBitField(value as PermissionResolvable).bitfield;
+}
+
+function samePerms(channel: GuildBasedChannel, rows: OverwriteResolvable[]) {
+  if (channel.isThread()) return false;
+  if (channel.permissionOverwrites.cache.size !== rows.length) return false;
+  for (const row of rows) {
+    if (typeof row !== "object" || row === null || !("id" in row)) return false;
+    const current = channel.permissionOverwrites.cache.get(String(row.id));
+    if (!current) return false;
+    const allow = pack("allow" in row ? row.allow : undefined);
+    const deny = pack("deny" in row ? row.deny : undefined);
+    if (current.allow.bitfield !== allow || current.deny.bitfield !== deny) return false;
+  }
+  return true;
+}
+
+function labels(name: string, aliases: string[]) {
+  const plain = name.includes("・") ? name.slice(name.indexOf("・") + 1) : "";
+  return [...new Set([name, ...aliases, plain].filter(Boolean))];
+}
+
+async function locate(guild: Guild, spec: Spec) {
+  if (spec.envId) {
+    const current = await guild.channels.fetch(spec.envId).catch(() => null);
+    if (current && current.type === spec.type) return current;
+  }
+  const names = labels(spec.name, spec.aliases ?? []).map((item) => item.toLowerCase());
+  const matches = [...guild.channels.cache.filter((channel) => channel.type === spec.type && names.includes(channel.name.toLowerCase())).values()];
+  matches.sort((a, b) => {
+    const byName = names.indexOf(a.name.toLowerCase()) - names.indexOf(b.name.toLowerCase());
+    if (byName !== 0) return byName;
+    return BigInt(a.id) < BigInt(b.id) ? -1 : 1;
+  });
+  return matches[0] ?? null;
+}
+
+async function fit(channel: GuildBasedChannel, spec: Spec) {
+  if (channel.isThread()) return;
+  const permissionOverwrites = overwrites(channel.guild, spec.mode) ?? [];
+  const parentId = spec.parentId;
+  const topic = spec.topic;
+  const nameOk = channel.name === spec.name;
+  const parentOk = !parentId || channel.parentId === parentId;
+  const topicOk = !topic || !("topic" in channel) || channel.topic === topic;
+  if (nameOk && parentOk && topicOk && samePerms(channel, permissionOverwrites)) return;
+
+  const base = { name: spec.name, permissionOverwrites, reason };
+  if (channel.type === ChannelType.GuildCategory) {
+    await channel.edit(base);
+  } else if (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice) {
+    await channel.edit({ ...base, parent: parentId ?? null });
+  } else if (
+    channel.type === ChannelType.GuildText ||
+    channel.type === ChannelType.GuildAnnouncement ||
+    channel.type === ChannelType.GuildForum
+  ) {
+    await channel.edit({ ...base, parent: parentId ?? null, topic });
+  }
+  await sleep(400);
+}
+
+async function create(guild: Guild, spec: Spec) {
+  const permissionOverwrites = overwrites(guild, spec.mode);
+  if (spec.type === ChannelType.GuildForum) {
+    return guild.channels.create({
+      name: spec.name,
+      type: spec.type,
+      parent: spec.parentId,
+      topic: spec.topic,
+      availableTags: [{ name: "тикет" }, { name: "событие" }, { name: "топик" }],
+      permissionOverwrites,
+      reason,
+    });
+  }
+  if (spec.type === ChannelType.GuildText) {
+    return guild.channels.create({
+      name: spec.name,
+      type: spec.type,
+      parent: spec.parentId,
+      topic: spec.topic,
+      permissionOverwrites,
+      reason,
+    });
+  }
+  if (spec.type === ChannelType.GuildVoice) {
+    return guild.channels.create({
+      name: spec.name,
+      type: spec.type,
+      parent: spec.parentId,
+      permissionOverwrites,
+      reason,
+    });
+  }
+  return guild.channels.create({
+    name: spec.name,
+    type: ChannelType.GuildCategory,
+    permissionOverwrites,
+    reason,
+  });
+}
+
+async function place(guild: Guild, spec: Spec) {
+  const existing = await locate(guild, spec);
+  if (existing) {
+    await fit(existing, spec);
+    return { channel: existing, created: false };
+  }
+  const channel = await create(guild, spec);
+  await sleep(400);
+  return { channel, created: true };
 }
 
 async function ensureRole(guild: Guild, name: string, color: number, envId: string, mentionable: boolean) {
@@ -70,69 +206,9 @@ async function ensureRole(guild: Guild, name: string, color: number, envId: stri
   return { role, created: true };
 }
 
-function titled(icon: string, name: string) {
-  return `${icon}・${name}`;
-}
-
-function findChannel(guild: Guild, name: string, type: ChannelType, parentId: string | undefined) {
-  return guild.channels.cache.find(
-    (channel) =>
-      channel.type === type &&
-      channel.name.toLowerCase() === name.toLowerCase() &&
-      (parentId ? channel.parentId === parentId : channel.type === ChannelType.GuildCategory || !parentId),
-  );
-}
-
-async function renameTo(channel: GuildBasedChannel, name: string) {
-  if (channel.isThread() || channel.name.toLowerCase() === name.toLowerCase()) return channel;
-  await channel.setName(name, reason).catch((error: unknown) => {
-    console.error(`[server-structure] не переименовался #${channel.name}: ${error instanceof Error ? error.message : error}`);
-  });
-  await sleep(400);
-  return channel;
-}
-
-async function reuseChannel(guild: Guild, name: string, type: ChannelType, parentId: string | undefined, envId: string) {
-  if (envId) {
-    const current = await guild.channels.fetch(envId).catch(() => null);
-    if (current && current.type === type) return renameTo(current, name);
-  }
-  const named = findChannel(guild, name, type, parentId);
-  if (named) return named;
-  const mark = name.indexOf("・");
-  const plain = mark === -1 ? "" : name.slice(mark + 1);
-  if (!plain) return null;
-  const legacy = findChannel(guild, plain, type, parentId);
-  if (!legacy) return null;
-  return renameTo(legacy, name);
-}
-
-async function ensureChannel(
-  guild: Guild,
-  name: string,
-  type: ChannelType.GuildCategory | ChannelType.GuildText | ChannelType.GuildVoice,
-  parentId: string | undefined,
-  envId: string,
-  mode: Mode,
-  topic?: string,
-) {
-  const existing = await reuseChannel(guild, name, type, parentId, envId);
-  if (existing) return { channel: existing, created: false };
-  const channel = await guild.channels.create({
-    name,
-    type,
-    parent: parentId,
-    topic,
-    permissionOverwrites: overwrites(guild, mode),
-    reason,
-  });
-  await sleep(400);
-  return { channel, created: true };
-}
-
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Достраивает роли, категории и каналы сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Голосовые внутри «🔊・Голос» и открытые тикеты остаются.",
+  what: "Собирает шесть разделов сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Уже созданные каналы переносит, а не дублирует. Личные голосовые и открытые тикеты остаются.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
@@ -151,32 +227,51 @@ export const serverStructure: BotFunction = {
     config.roleRoster = roster.role.id;
     created += Number(staff.created) + Number(clan.created) + Number(veteran.created) + Number(seed.created) + Number(roster.created);
 
-    const info = await category(guild, titled("📌", "Инфо"), "public");
-    const rating = await category(guild, titled("🏆", "Рейтинг"), "public");
-    const requests = await category(guild, titled("📥", "Заявки"), "public");
-    const tickets = await category(guild, titled("🎫", "Тикеты"), "staff");
-    const management = await category(guild, titled("🛡️", "Менеджмент"), "staff");
-    const clanRoom = await category(guild, titled("⚔️", "Клан"), "clan");
-    const voice = await category(guild, titled("🔊", "Голос"), "public");
-    created +=
-      Number(info.created) +
-      Number(rating.created) +
-      Number(requests.created) +
-      Number(tickets.created) +
-      Number(management.created) +
-      Number(clanRoom.created) +
-      Number(voice.created);
+    const info = await place(guild, {
+      name: titled("📌", "Информация"),
+      type: ChannelType.GuildCategory,
+      mode: "readonly",
+      aliases: ["📌・Инфо", "Инфо", "Информация"],
+    });
+    const talk = await place(guild, {
+      name: titled("💬", "Общение"),
+      type: ChannelType.GuildCategory,
+      mode: "public",
+      aliases: ["Общение", "Общения"],
+    });
+    const voice = await place(guild, {
+      name: titled("🔊", "Голосовые комнаты"),
+      type: ChannelType.GuildCategory,
+      mode: "public",
+      aliases: ["🔊・Голос", "Голос", "Голосовые", "Голосовые комнаты"],
+    });
+    const rating = await place(guild, {
+      name: titled("🏆", "Рейтинги"),
+      type: ChannelType.GuildCategory,
+      mode: "readonly",
+      aliases: ["🏆・Рейтинг", "Рейтинг", "Рейтинги"],
+    });
+    const clanRoom = await place(guild, {
+      name: titled("⚔️", "Клановый раздел"),
+      type: ChannelType.GuildCategory,
+      mode: "clan",
+      aliases: ["⚔️・Клан", "Клан", "НАШ", "Клановый раздел"],
+    });
+    const service = await place(guild, {
+      name: titled("🔒", "Служебный раздел"),
+      type: ChannelType.GuildCategory,
+      mode: "staff",
+      aliases: ["🛡️・Менеджмент", "Менеджмент", "Служебный", "Служебный раздел"],
+    });
+    const categories = [info, talk, voice, rating, clanRoom, service];
+    created += categories.filter((item) => item.created).length;
 
     const rules = await text(guild, titled("📜", "правила"), info.channel.id, "", "readonly", "Правила сервера FOB.");
-    const clanRules = await text(guild, titled("📋", "правила-клана"), info.channel.id, config.clanRulesChannelId, "readonly", "Правила клана. Пишет персонал.");
-    const charter = await text(guild, titled("📘", "устав"), info.channel.id, config.charterChannelId, "readonly", "Устав клана. Пишет персонал.");
-    const news = await text(guild, titled("📰", "новости"), info.channel.id, "", "readonly", "Новости сервера.");
-    const quests = await text(guild, titled("🎯", "квесты"), info.channel.id, config.questChannelId, "readonly", "Готовые квесты. Награда забирается на сайте.");
-    const party = await text(guild, titled("🎮", "поиск-пати"), requests.channel.id, "", "public", "Сбор пати.");
+    const news = await text(guild, titled("📰", "новости"), info.channel.id, "", "readonly", "Новости сервера. Пишет персонал.");
     const verify = await text(
       guild,
       titled("✅", "верификация"),
-      requests.channel.id,
+      info.channel.id,
       config.verifyChannelId,
       "readonly",
       "Тикет верификации: Steam для рейтинга и роли сида.",
@@ -184,79 +279,103 @@ export const serverStructure: BotFunction = {
     const join = await text(
       guild,
       titled("📝", "вступление"),
-      requests.channel.id,
+      clanRoom.channel.id,
       config.joinChannelId,
       "readonly",
-      "Тикет на вступление в клан.",
+      "Тикет на вступление в клан НАШ. Канал виден всем, остальные каналы раздела — только составу.",
     );
-    const log = await text(guild, titled("📒", "журнал"), tickets.channel.id, config.logChannelId, "staff", "Привязки Discord и служебные записи.");
+    const general = await text(guild, titled("💬", "общий"), talk.channel.id, "", "public", "Общий чат сервера.");
+    const party = await text(guild, titled("🎮", "поиск-пати"), talk.channel.id, "", "public", "Сбор пати.");
+    const media = await text(guild, titled("🖼️", "медиа"), talk.channel.id, "", "public", "Скриншоты и клипы.");
     const elo = await text(guild, titled("🏅", "рейтинг-elo"), rating.channel.id, config.eloChannelId, "readonly", "Топ ELO. Пишет бот.");
     const seedBoardChannel = await text(guild, titled("🌱", "рейтинг-сид"), rating.channel.id, config.seedChannelId, "readonly", "Топ сида за сегодня. Пишет бот.");
-    const clans = await text(guild, titled("🏰", "топ-кланов"), rating.channel.id, config.clanChannelId, "readonly", "Кланы на игровом сервере и сколько в каждом игроков.");
-    const desk = await text(guild, titled("🛡️", "менеджмент"), management.channel.id, config.managementChannelId, "staff", "Канал персонала.");
-    const rosterChannel = await text(guild, titled("👥", "состав"), management.channel.id, config.rosterChannelId, "staff", "Список состава клана. Пишет бот.");
-    const archive = await forum(guild, titled("🗄️", "архив"), management.channel.id, config.archiveForumId);
+    const clans = await text(
+      guild,
+      titled("🏰", "топ-кланов"),
+      rating.channel.id,
+      config.clanChannelId,
+      "readonly",
+      "Кланы на игровом сервере и сколько в каждом игроков.",
+    );
+    const clanRules = await text(
+      guild,
+      titled("📋", "правила-клана"),
+      clanRoom.channel.id,
+      config.clanRulesChannelId,
+      "clan",
+      "Правила клана НАШ. Пишет персонал.",
+    );
+    const charter = await text(guild, titled("📘", "устав"), clanRoom.channel.id, config.charterChannelId, "clan", "Устав клана НАШ. Пишет персонал.");
     const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "clan", "Ближайшие мероприятия. Пишет бот.");
-    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "clan", "Запись на мероприятия.");
-    created += [rules, clanRules, charter, news, quests, party, verify, join, log, elo, seedBoardChannel, clans, desk, rosterChannel, archive, calendar, meetups].filter(
-      (item) => item.created,
-    ).length;
+    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "clan", "Запись на мероприятия клана.");
+    const clanChat = await text(
+      guild,
+      titled("💬", "наш-чат"),
+      clanRoom.channel.id,
+      "",
+      "clan-talk",
+      "Чат клана НАШ. Видят люди с ролью «Состав».",
+    );
+    const control = await text(
+      guild,
+      titled("⚙️", "управление"),
+      service.channel.id,
+      config.controlChannelId,
+      "staff",
+      "Кнопки персонала: пересборка сервера, доски, матчи и состояние бота.",
+    );
+    const archive = await place(guild, {
+      name: titled("🗄️", "архив-тикетов"),
+      type: ChannelType.GuildForum,
+      parentId: service.channel.id,
+      envId: config.archiveForumId,
+      mode: "staff",
+      topic: "Закрытые тикеты. В посте переписка по времени.",
+      aliases: ["архив", "🗄️・архив", "архив-тикетов"],
+    });
 
-    config.ticketCategoryId = tickets.channel.id;
-    config.questChannelId = quests.channel.id;
-    config.logChannelId = log.channel.id;
+    const rooms = [rules, news, verify, join, general, party, media, elo, seedBoardChannel, clans, clanRules, charter, calendar, meetups, clanChat, control, archive];
+    created += rooms.filter((item) => item.created).length;
+
+    const maker = await place(guild, {
+      name: titled("🔊", "Создать канал"),
+      type: ChannelType.GuildVoice,
+      parentId: voice.channel.id,
+      mode: "public",
+      aliases: ["Создать канал", "Создать комнату", "🔊・Создать комнату", "🔊・Создать канал"],
+    });
+    created += Number(maker.created);
+
+    config.ticketCategoryId = service.channel.id;
+    config.voiceCategoryId = voice.channel.id;
+    config.voiceHubId = maker.channel.id;
+    config.logChannelId = "";
+    config.managementChannelId = "";
+    config.rosterChannelId = "";
+    config.questChannelId = "";
     config.verifyChannelId = verify.channel.id;
     config.joinChannelId = join.channel.id;
     config.eloChannelId = elo.channel.id;
     config.seedChannelId = seedBoardChannel.channel.id;
     config.clanChannelId = clans.channel.id;
-    config.managementChannelId = desk.channel.id;
-    config.rosterChannelId = rosterChannel.channel.id;
     config.clanRulesChannelId = clanRules.channel.id;
     config.charterChannelId = charter.channel.id;
     config.calendarChannelId = calendar.channel.id;
     config.eventsChannelId = meetups.channel.id;
     config.archiveForumId = archive.channel.id;
-    await allowBot(elo.channel);
-    await allowBot(seedBoardChannel.channel);
-    await allowBot(clans.channel);
-    await allowBot(desk.channel);
-    await allowBot(rosterChannel.channel);
-    await allowBot(calendar.channel);
-    await allowBot(meetups.channel);
-    await allowBot(archive.channel);
+    config.controlChannelId = control.channel.id;
 
-    const lobby = await voiceChannel(guild, titled("🎧", "Лобби"), voice.channel.id);
-    const maker = await voiceChannel(guild, titled("🔊", "Создать комнату"), voice.channel.id);
-    created += Number(lobby.created) + Number(maker.created);
-    const removed = await dropExtra(guild, [
-      info.channel.id,
-      rating.channel.id,
-      requests.channel.id,
-      tickets.channel.id,
-      management.channel.id,
-      clanRoom.channel.id,
-      voice.channel.id,
-      rules.channel.id,
-      clanRules.channel.id,
-      charter.channel.id,
-      news.channel.id,
-      quests.channel.id,
-      party.channel.id,
-      verify.channel.id,
-      join.channel.id,
-      log.channel.id,
-      elo.channel.id,
-      seedBoardChannel.channel.id,
-      clans.channel.id,
-      desk.channel.id,
-      rosterChannel.channel.id,
-      archive.channel.id,
-      calendar.channel.id,
-      meetups.channel.id,
-      lobby.channel.id,
-      maker.channel.id,
-    ], tickets.channel.id, voice.channel.id);
+    const kept = [...categories.map((item) => item.channel.id), ...rooms.map((item) => item.channel.id), maker.channel.id];
+    await shelter(guild, voice.channel.id, service.channel.id, new Set(kept));
+    const removed = await dropExtra(guild, kept, service.channel.id);
+    await arrange(guild, [
+      [info.channel, [rules.channel, news.channel, verify.channel]],
+      [talk.channel, [general.channel, party.channel, media.channel]],
+      [voice.channel, [maker.channel]],
+      [rating.channel, [elo.channel, seedBoardChannel.channel, clans.channel]],
+      [clanRoom.channel, [join.channel, clanRules.channel, charter.channel, calendar.channel, meetups.channel, clanChat.channel]],
+      [service.channel, [control.channel, archive.channel]],
+    ]);
 
     if (rules.created && rules.channel.isTextBased()) {
       await rules.channel.send(`Правила: ${config.siteOrigin}/rules`).catch(() => undefined);
@@ -271,48 +390,39 @@ export const serverStructure: BotFunction = {
   },
 };
 
-function category(guild: Guild, name: string, mode: Mode) {
-  return ensureChannel(guild, name, ChannelType.GuildCategory, undefined, "", mode).then((result) => ({
-    ...result,
-    channel: result.channel as GuildBasedChannel,
-  }));
+function text(guild: Guild, name: string, parentId: string, envId: string, mode: Mode, topic: string, aliases: string[] = []) {
+  const plain = name.includes("・") ? name.slice(name.indexOf("・") + 1) : "";
+  return place(guild, { name, type: ChannelType.GuildText, parentId, envId, mode, topic, aliases: [...aliases, plain].filter(Boolean) });
 }
 
-function text(guild: Guild, name: string, parentId: string, envId: string, mode: Mode, topic: string) {
-  return ensureChannel(guild, name, ChannelType.GuildText, parentId, envId, mode, topic);
+async function shelter(guild: Guild, voiceId: string, staffId: string, keep: Set<string>) {
+  for (const channel of [...guild.channels.cache.values()]) {
+    if (channel.isThread() || keep.has(channel.id)) continue;
+    const voiceLike = channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice;
+    const ticket = channel.type === ChannelType.GuildText && /^(v-|j-|vip-)/i.test(channel.name);
+    if (!voiceLike && !ticket) continue;
+    const target = voiceLike ? voiceId : staffId;
+    if (channel.parentId === target) continue;
+    const moved = await channel
+      .setParent(target, { lockPermissions: false, reason })
+      .then(() => true)
+      .catch((error: unknown) => {
+        console.error(`[server-structure] не перенёс #${channel.name}: ${error instanceof Error ? error.message : error}`);
+        return false;
+      });
+    if (moved) await sleep(400);
+  }
 }
 
-function voiceChannel(guild: Guild, name: string, parentId: string) {
-  return ensureChannel(guild, name, ChannelType.GuildVoice, parentId, "", "public");
-}
-
-async function forum(guild: Guild, name: string, parentId: string, envId: string) {
-  const existing = await reuseChannel(guild, name, ChannelType.GuildForum, parentId, envId);
-  if (existing?.type === ChannelType.GuildForum) return { channel: existing, created: false };
-  const channel = await guild.channels.create({
-    name,
-    type: ChannelType.GuildForum,
-    parent: parentId,
-    topic: "Архив тикетов, топиков и завершённых мероприятий.",
-    availableTags: [{ name: "тикет" }, { name: "событие" }, { name: "топик" }],
-    permissionOverwrites: overwrites(guild, "staff"),
-    reason,
-  });
-  await sleep(400);
-  return { channel, created: true };
-}
-
-async function dropExtra(guild: Guild, keepIds: string[], ticketParentId: string, voiceParentId: string) {
+async function dropExtra(guild: Guild, keepIds: string[], ticketParentId: string) {
   const keep = new Set(keepIds);
   const extra = guild.channels.cache.filter((channel) => {
     if (keep.has(channel.id) || channel.isThread()) return false;
-    if (channel.parentId === ticketParentId && /^(v-|j-|vip-)/i.test(channel.name)) return false;
-    if (
-      channel.parentId === voiceParentId &&
-      (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice)
-    ) {
-      return false;
+    if (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice) {
+      const name = channel.name.toLowerCase();
+      return name === "🎧・лобби" || name === "лобби" || name === "🔊・создать комнату" || name === "создать комнату" || name === "🔊・создать канал" || name === "создать канал";
     }
+    if (channel.parentId === ticketParentId && /^(v-|j-|vip-)/i.test(channel.name)) return false;
     return true;
   });
   const ordered = [
@@ -334,24 +444,17 @@ async function dropExtra(guild: Guild, keepIds: string[], ticketParentId: string
   return removed;
 }
 
-async function allowBot(channel: GuildBasedChannel) {
-  if (channel.isThread()) return;
-  const botId = channel.guild.client.user?.id;
-  if (!botId) return;
-  const current = channel.permissionOverwrites.cache.get(botId);
-  if (current?.allow.has(PermissionFlagsBits.ViewChannel) && current.allow.has(PermissionFlagsBits.SendMessages) && current.allow.has(PermissionFlagsBits.CreatePublicThreads)) return;
-  await channel.permissionOverwrites
-    .edit(
-      botId,
-      {
-        ViewChannel: true,
-        SendMessages: true,
-        ReadMessageHistory: true,
-        ManageMessages: true,
-        CreatePublicThreads: true,
-        SendMessagesInThreads: true,
-      },
-      { reason },
-    )
-    .catch(() => undefined);
+async function arrange(guild: Guild, groups: [GuildBasedChannel, GuildBasedChannel[]][]) {
+  const positions = groups.flatMap(([category, channels], index) => [
+    { channel: category.id, position: index, lockPermissions: false },
+    ...channels.map((channel, child) => ({
+      channel: channel.id,
+      position: child,
+      parent: category.id,
+      lockPermissions: false,
+    })),
+  ]);
+  await guild.channels.setPositions(positions).catch((error: unknown) => {
+    console.error(`[server-structure] порядок каналов: ${error instanceof Error ? error.message : error}`);
+  });
 }

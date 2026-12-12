@@ -6,21 +6,50 @@ type Transcript = {
   id: string;
   parentId?: string | null;
   messages: {
-    fetch(options: { limit: number }): Promise<{ values(): Iterable<Message> }>;
+    fetch(options: { limit: number; before?: string }): Promise<{ size: number; values(): Iterable<Message> } | null>;
   };
 };
 
-/** Копирует канал в форум «архив». Повторно тот же канал не копирует. */
+/** Копирует канал в форум «архив-тикетов». Повторно тот же канал не копирует. */
 export async function archiveChannel(client: Client, channel: Transcript, title: string, tagName: string) {
   if (channel.parentId && channel.parentId === config.archiveForumId) return "exists";
-  const fetched = await channel.messages.fetch({ limit: 50 }).catch(() => null);
-  const lines = fetched
-    ? [...fetched.values()]
-        .reverse()
-        .filter((message) => message.content.trim())
-        .map((message) => `${message.author.username}: ${message.content.replace(/\s+/g, " ").trim()}`)
-    : [];
-  return archiveText(client, title, lines.join("\n") || "Сообщений нет.", tagName, channel.id);
+  const lines = await transcript(channel);
+  const body = ["Переписка по времени, Москва.", "", lines || "Сообщений нет."].join("\n");
+  return archiveText(client, title, body, tagName, channel.id);
+}
+
+async function transcript(channel: Transcript) {
+  const all: Message[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < 20; page += 1) {
+    const batch = await channel.messages.fetch(before ? { limit: 100, before } : { limit: 100 }).catch(() => null);
+    if (!batch || batch.size === 0) break;
+    const pageMessages = [...batch.values()].sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+    all.push(...pageMessages);
+    before = pageMessages[pageMessages.length - 1]?.id;
+    if (batch.size < 100) break;
+  }
+  return all
+    .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+    .map(line)
+    .filter(Boolean)
+    .join("\n");
+}
+
+function line(message: Message) {
+  const time = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(message.createdAt);
+  const text = message.content.replace(/\s+/g, " ").trim();
+  const files = [...message.attachments.values()].map((file) => file.url).join(" ");
+  const body = [text, files].filter(Boolean).join(" ");
+  if (!body) return "";
+  return `${time} · ${message.author.username}: ${body}`;
 }
 
 /** Кладёт текст новым постом форума. Пустая строка — форум недоступен, `exists` — уже архивировали. */
@@ -54,7 +83,7 @@ export async function archiveText(client: Client, title: string, body: string, t
 }
 
 function split(text: string) {
-  const clean = text.trim().slice(0, 12000) || "Пусто.";
+  const clean = text.trim().slice(0, 60_000) || "Пусто.";
   const chunks: string[] = [];
   for (let index = 0; index < clean.length; index += 1800) chunks.push(clean.slice(index, index + 1800));
   return chunks;

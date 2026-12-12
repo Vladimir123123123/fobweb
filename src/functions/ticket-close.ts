@@ -48,6 +48,11 @@ export const ticketClose: BotFunction = {
     if (room && room.isTextBased() && !room.isDMBased()) {
       await archiveChannel(interaction.client, room, `VIP #${id} · ${label}`, "тикет").catch(() => undefined);
     }
+    if (room && !room.isDMBased()) {
+      setTimeout(() => {
+        room.delete("Тикет закрыт и сдан в архив").catch(() => undefined);
+      }, 15_000);
+    }
     return true;
   },
 };

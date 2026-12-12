@@ -4,6 +4,7 @@ import { openDatabase } from "./lib/db.js";
 import type { BotFunction } from "./function.js";
 import { archiveTopic } from "./functions/archive-topic.js";
 import { balance } from "./functions/balance.js";
+import { botControl } from "./functions/bot-control.js";
 import { calendarFeed } from "./functions/calendar-feed.js";
 import { eloBoard } from "./functions/elo-board.js";
 import { eloHistory } from "./functions/elo-history.js";
@@ -38,6 +39,7 @@ import { ticketOpen } from "./functions/ticket-open.js";
 import { verifyClose } from "./functions/verify-close.js";
 import { verifyMessage } from "./functions/verify-message.js";
 import { verifyPanel } from "./functions/verify-panel.js";
+import { voiceRooms } from "./functions/voice-rooms.js";
 import { every } from "./util.js";
 
 /** Что делает бот. Один пункт — один файл в src/functions. Сайт оставлен для покупки VIP. */
@@ -65,6 +67,8 @@ function active(id: string) {
 
 export const functions: BotFunction[] = [
   serverStructure,
+  botControl,
+  voiceRooms,
   seedWatch,
   seedBoard,
   steamLink,
