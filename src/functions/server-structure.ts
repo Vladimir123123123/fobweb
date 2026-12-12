@@ -14,7 +14,7 @@ import { sleep } from "../util.js";
 
 const reason = "Структура сервера FOB";
 
-type Mode = "public" | "readonly" | "staff";
+type Mode = "public" | "readonly" | "staff" | "bot";
 type Kind = ChannelType.GuildCategory | ChannelType.GuildText | ChannelType.GuildVoice | ChannelType.GuildForum;
 
 const see = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions];
@@ -48,6 +48,21 @@ function overwrites(guild: Guild, mode: Mode): OverwriteResolvable[] | undefined
   const everyone = guild.roles.everyone.id;
   const botId = guild.client.user?.id;
   const bot: OverwriteResolvable | null = botId ? { id: botId, allow: moderate } : null;
+  if (mode === "bot") {
+    const quiet = [
+      PermissionFlagsBits.SendMessages,
+      PermissionFlagsBits.ManageMessages,
+      PermissionFlagsBits.AddReactions,
+      PermissionFlagsBits.CreatePublicThreads,
+      PermissionFlagsBits.CreatePrivateThreads,
+      PermissionFlagsBits.SendMessagesInThreads,
+    ];
+    const look = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+    const rows: OverwriteResolvable[] = [{ id: everyone, allow: look, deny: quiet }];
+    for (const id of staffRoleIds()) rows.push({ id, allow: look, deny: quiet });
+    if (bot) rows.push(bot);
+    return rows;
+  }
   if (mode === "readonly") {
     const rows: OverwriteResolvable[] = [
       {
@@ -373,7 +388,14 @@ export const serverStructure: BotFunction = {
     const categories = [info, talk, voice, rating, clanRoom, service];
     created += categories.filter((item) => item.created).length;
 
-    const rules = await text(guild, titled("📜", "правила"), info.channel.id, config.rulesChannelId, "readonly", "Правила сообщества WARDOGS.");
+    const rules = await text(
+      guild,
+      titled("📜", "правила"),
+      info.channel.id,
+      config.rulesChannelId,
+      "bot",
+      "Правила сообщества WARDOGS. Текст публикует бот, менять его нельзя.",
+    );
     const news = await text(guild, titled("📰", "новости"), info.channel.id, "", "readonly", "Новости сервера. Пишет персонал.");
     const verify = await text(
       guild,
