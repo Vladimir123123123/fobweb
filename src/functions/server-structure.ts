@@ -194,7 +194,12 @@ async function place(guild: Guild, spec: Spec) {
   return { channel, created: true };
 }
 
-const separatorName = "Разделитель";
+const separatorName = "-----------------------------";
+
+function isSeparatorName(name: string) {
+  if (name.trim().toLowerCase() === "разделитель") return true;
+  return /^[\s\u200b\u200c\u200d\u2060\u2800\u3164\u00a0\ufeff\-–—―─━═▬_~·.]+$/.test(name);
+}
 
 async function placeRole(guild: Guild, name: string, color: number, envId: string, mentionable: boolean, aliases: string[] = []) {
   const names = new Set([name, ...aliases].map((item) => item.toLowerCase()));
@@ -215,12 +220,12 @@ async function placeRole(guild: Guild, name: string, color: number, envId: strin
 }
 
 async function separators(guild: Guild) {
-  const found = [...guild.roles.cache.filter((role) => role.name === separatorName && !role.managed).values()].sort((a, b) => b.position - a.position);
+  const found = [...guild.roles.cache.filter((role) => !role.managed && isSeparatorName(role.name)).values()].sort((a, b) => b.position - a.position);
   while (found.length < 2) {
     const role = await guild.roles.create({
       name: separatorName,
-      color: 0x2b2d31,
-      hoist: true,
+      color: 0,
+      hoist: false,
       mentionable: false,
       permissions: [],
       reason,
@@ -228,13 +233,22 @@ async function separators(guild: Guild) {
     found.push(role);
     await sleep(400);
   }
+  const keep = found.slice(0, 2);
+  for (const role of keep) {
+    if (role.name !== separatorName || role.color !== 0 || role.hoist || role.mentionable || role.permissions.bitfield !== 0n) {
+      await role.edit({ name: separatorName, color: 0, hoist: false, mentionable: false, permissions: [], reason }).catch((error: unknown) => {
+        console.error(`[server-structure] разделитель: ${error instanceof Error ? error.message : error}`);
+      });
+      await sleep(300);
+    }
+  }
   for (const extra of found.slice(2)) {
     await extra.delete("Лишний разделитель").catch((error: unknown) => {
       console.error(`[server-structure] разделитель: ${error instanceof Error ? error.message : error}`);
     });
     await sleep(400);
   }
-  return found.slice(0, 2);
+  return keep;
 }
 
 async function moveRole(guild: Guild, fromName: string, toId: string) {
@@ -260,7 +274,7 @@ async function dropRole(guild: Guild, name: string) {
 
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Собирает разделы в порядке Информация, Общение, Голосовой, Рейтинг, Клановый, Служебный и сетку ролей. Лишние роли «Ветеран» и «Состав» удаляет. Разделители никому не выдаёт.",
+  what: "Собирает разделы в порядке Информация, Общение, Голосовой, Рейтинг, Клановый, Служебный и сетку ролей. Лишние роли «Ветеран» и «Состав» удаляет. Две линии «-----------------------------» стоят в сетке и сами по себе никому не выдаются.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
@@ -274,7 +288,7 @@ export const serverStructure: BotFunction = {
     const staff = await placeRole(guild, "Персонал", 0x5865f2, config.ticketStaffRoleId, true);
     const vip = await placeRole(guild, "VIP", 0xf1c40f, config.roleClanVip, false, ["Клановый VIP"]);
     const friends = await placeRole(guild, "Друзья сообщества", 0xeb459e, config.roleFriends, false);
-    const seed = await placeRole(guild, "Сид", 0x1abc9c, config.roleSeed, false);
+    const seed = await placeRole(guild, "Сид", 0x1abc9c, config.roleSeed, false, ["seed", "Seed"]);
     const verified = await placeRole(guild, "Верифицированный", 0x57f287, config.roleVerified, false, ["Верефицированный"]);
     const guest = await placeRole(guild, "Гость", 0x99aab5, config.roleGuest, false);
     const [separatorTop, separatorBottom] = await separators(guild);
