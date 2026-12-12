@@ -8,6 +8,7 @@ import {
   type TextChannel,
 } from "discord.js";
 import { config } from "../config.js";
+import { staffChannelOverwrites } from "../lib/staff.js";
 import type { BotFunction } from "../function.js";
 import { rejected, site } from "../site.js";
 import { profileUrl, sleep } from "../util.js";
@@ -38,10 +39,7 @@ async function openTicket(guild: Guild, row: VipRequest) {
         topic: `${kind} · ${row.persona} · ${row.steamId}`.slice(0, 100),
         permissionOverwrites: [
           { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          {
-            id: config.ticketStaffRoleId,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-          },
+          ...staffChannelOverwrites(),
           {
             id: row.discordId,
             allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],

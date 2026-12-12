@@ -5,14 +5,11 @@ import { archiveChannel } from "../lib/archive.js";
 import { logLine } from "../lib/log.js";
 import { addRole } from "../lib/role.js";
 import { changeGame, readGame, withPlayer } from "../lib/records.js";
+import { isStaff } from "../lib/staff.js";
 import { ticketButtons, ticketText } from "../lib/verify-view.js";
 
 function staff(interaction: ButtonInteraction) {
-  if (!interaction.guild || interaction.guild.id !== config.guildId || !config.ticketStaffRoleId) return false;
-  const member = interaction.member;
-  if (!member || !("roles" in member)) return false;
-  const roles = member.roles;
-  return Boolean("cache" in roles && roles.cache.has(config.ticketStaffRoleId));
+  return isStaff(interaction);
 }
 
 export const verifyClose: BotFunction = {
@@ -68,10 +65,11 @@ export const verifyClose: BotFunction = {
     const prior = await readGame();
     const existing = prior.players[ticket.steamId];
     const fresh = !existing?.verified || existing.discordId !== ticket.discordId;
+    const member = await interaction.guild.members.fetch(ticket.discordId).catch(() => null);
+    if (member && config.roleVerified) await addRole(member, config.roleVerified, "Верификация");
     let roleOn = false;
-    if (ticket.seed && config.roleSeed) {
-      const member = await interaction.guild.members.fetch(ticket.discordId).catch(() => null);
-      roleOn = member ? await addRole(member as GuildMember, config.roleSeed, "Верификация: роль сида") : false;
+    if (ticket.seed && config.roleSeed && member) {
+      roleOn = await addRole(member, config.roleSeed, "Верификация: роль сида");
     }
     await changeGame((draft) => {
       const steamId = ticket.steamId;

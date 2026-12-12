@@ -9,7 +9,7 @@ import {
 import { config } from "../config.js";
 import type { BotFunction } from "../function.js";
 import { changeGame, readGame, type JoinTicket } from "../lib/records.js";
-import { hasRole } from "../lib/staff.js";
+import { staffChannelOverwrites } from "../lib/staff.js";
 
 function panelText() {
   const rules = config.clanRulesChannelId ? `<#${config.clanRulesChannelId}>` : "«📋・правила-клана»";
@@ -18,7 +18,7 @@ function panelText() {
     "Вступление в клан.",
     `Сначала прочитай ${rules} и ${charter}.`,
     "Потом открой тикет и напиши, кто ты и зачем вступаешь.",
-    "Персонал принимает заявку и выдаёт роль «Состав».",
+    "Персонал принимает заявку и выдаёт роль «Верифицированный».",
   ].join("\n");
 }
 
@@ -67,12 +67,12 @@ export const joinPanel: BotFunction = {
       await interaction.reply({ content: "Канал вступления ещё готовится.", flags: 64 });
       return true;
     }
-    if (hasRole(interaction.member, config.roleRoster)) {
-      await interaction.reply({ content: "Ты уже в составе клана.", flags: 64 });
-      return true;
-    }
     await interaction.deferReply({ flags: 64 });
     const data = await readGame();
+    if (data.roster[interaction.user.id]) {
+      await interaction.editReply("Ты уже в составе клана.");
+      return true;
+    }
     const open = Object.values(data.joins).find((ticket) => ticket.discordId === interaction.user.id);
     if (open) {
       const room = await interaction.guild.channels.fetch(open.channelId).catch(() => null);
@@ -90,10 +90,7 @@ export const joinPanel: BotFunction = {
         topic: `Вступление ${interaction.user.username}`.slice(0, 100),
         permissionOverwrites: [
           { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          {
-            id: config.ticketStaffRoleId,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-          },
+          ...staffChannelOverwrites(),
           {
             id: interaction.user.id,
             allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],

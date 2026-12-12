@@ -1,17 +1,11 @@
 import type { ButtonInteraction } from "discord.js";
-import { config } from "../config.js";
 import type { BotFunction } from "../function.js";
 import { archiveChannel } from "../lib/archive.js";
+import { isStaff } from "../lib/staff.js";
 import { site } from "../site.js";
 
 function staff(interaction: ButtonInteraction) {
-  if (!interaction.guild || interaction.guild.id !== config.guildId) return false;
-  if (!config.ticketStaffRoleId) return false;
-  const member = interaction.member;
-  if (!member || !("roles" in member)) return false;
-  const roles = member.roles;
-  const list = "cache" in roles ? roles.cache : null;
-  return Boolean(list?.has(config.ticketStaffRoleId));
+  return isStaff(interaction);
 }
 
 export const ticketClose: BotFunction = {

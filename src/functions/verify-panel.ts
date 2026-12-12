@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFl
 import { config } from "../config.js";
 import type { BotFunction } from "../function.js";
 import { changeGame, readGame, type VerifyTicket } from "../lib/records.js";
+import { staffChannelOverwrites } from "../lib/staff.js";
 import { ticketButtons, ticketText } from "../lib/verify-view.js";
 
 function panelText() {
@@ -62,10 +63,7 @@ export const verifyPanel: BotFunction = {
         topic: `Верификация ${interaction.user.username}`.slice(0, 100),
         permissionOverwrites: [
           { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          {
-            id: config.ticketStaffRoleId,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-          },
+          ...staffChannelOverwrites(),
           {
             id: interaction.user.id,
             allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],

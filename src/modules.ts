@@ -11,6 +11,7 @@ import { eloHistory } from "./functions/elo-history.js";
 import { eloSync } from "./functions/elo-sync.js";
 import { eventCreate } from "./functions/event-create.js";
 import { eventSignup } from "./functions/event-signup.js";
+import { guestRole } from "./functions/guest-role.js";
 import { joinClose } from "./functions/join-close.js";
 import { joinPanel } from "./functions/join-panel.js";
 import { linkButton } from "./functions/link-button.js";
@@ -67,6 +68,7 @@ function active(id: string) {
 
 export const functions: BotFunction[] = [
   serverStructure,
+  guestRole,
   botControl,
   voiceRooms,
   seedWatch,

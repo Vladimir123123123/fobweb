@@ -10,7 +10,7 @@ import { isStaff } from "../lib/staff.js";
 
 export const joinClose: BotFunction = {
   id: "join-close",
-  what: "Персонал принимает или отклоняет заявку в клан. Принятому выдаётся роль «Состав».",
+  what: "Персонал принимает или отклоняет заявку в клан. Принятому выдаётся роль «Верифицированный».",
   async button(interaction) {
     if (interaction.customId !== "fob:join:done" && interaction.customId !== "fob:join:cancel") return false;
     if (!interaction.guild || interaction.guild.id !== config.guildId || !interaction.channel || interaction.channel.isDMBased()) {
@@ -31,13 +31,13 @@ export const joinClose: BotFunction = {
     const accepted = interaction.customId === "fob:join:done";
     if (accepted) {
       if (!config.roleRoster) {
-        await interaction.followUp({ content: "Роль «Состав» ещё не создана.", flags: 64 });
+        await interaction.followUp({ content: "Роль «Верифицированный» ещё не создана.", flags: 64 });
         return true;
       }
       const member = await interaction.guild.members.fetch(ticket.discordId).catch(() => null);
       const roleOn = member ? await addRole(member as GuildMember, config.roleRoster, "Вступление в клан") : false;
       if (!roleOn) {
-        await interaction.followUp({ content: "Роль «Состав» не выдалась. Поднимите роль бота выше неё и нажмите «Принять» ещё раз.", flags: 64 });
+        await interaction.followUp({ content: "Роль «Верифицированный» не выдалась. Поднимите роль бота выше неё и нажмите «Принять» ещё раз.", flags: 64 });
         return true;
       }
       const name = member?.displayName.slice(0, 64) || ticket.name || ticket.discordId;
@@ -52,7 +52,7 @@ export const joinClose: BotFunction = {
         delete draft.joins[interaction.channelId];
       });
       await refreshRoster(interaction.client).catch(() => undefined);
-      await notify(interaction, ticket.discordId, "Заявка принята. Тебе выдана роль «Состав»: открылись календарь и запись на мероприятия.");
+      await notify(interaction, ticket.discordId, "Заявка принята. Тебе выдана роль «Верифицированный»: открылись календарь и запись на мероприятия.");
       await logLine(interaction.client, `В состав принят <@${ticket.discordId}>`);
     } else {
       await changeGame((draft) => {
