@@ -1,4 +1,4 @@
-import { ActivityType, Client, GatewayIntentBits, Partials } from "discord.js";
+import { Client, GatewayIntentBits, Partials } from "discord.js";
 import { config } from "./config.js";
 import { attach, boot } from "./modules.js";
 
@@ -21,7 +21,6 @@ client.once("clientReady", (ready) => {
   if (started) return;
   started = true;
   console.log(`FOB bot вошёл как ${ready.user.tag}`);
-  ready.user.setActivity("fob-wd.ru", { type: ActivityType.Watching });
   boot(ready);
 });
 

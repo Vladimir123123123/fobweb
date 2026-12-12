@@ -33,6 +33,7 @@ import { roleRevoke } from "./functions/role-revoke.js";
 import { roleSync } from "./functions/role-sync.js";
 import { seedBoard } from "./functions/seed-board.js";
 import { seedWatch } from "./functions/seed-watch.js";
+import { serverStatus } from "./functions/server-status.js";
 import { serverStructure } from "./functions/server-structure.js";
 import { steamLink } from "./functions/steam-link.js";
 import { ticketClose } from "./functions/ticket-close.js";
@@ -68,6 +69,7 @@ function active(id: string) {
 
 export const functions: BotFunction[] = [
   serverStructure,
+  serverStatus,
   guestRole,
   botControl,
   voiceRooms,

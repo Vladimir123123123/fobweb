@@ -276,6 +276,16 @@ export const serverStructure: BotFunction = {
     await guild.channels.fetch();
     let created = 0;
 
+    const current = guild.roles.cache.find(
+      (role) => !role.managed && (role.name.toLowerCase() === "сервера" || /^\d+\s\|/.test(role.name)),
+    );
+    const server = await placeRole(
+      guild,
+      current && /^\d+\s\|/.test(current.name) ? current.name : "СЕРВЕРА",
+      0xffffff,
+      current?.id ?? "",
+      false,
+    );
     const admin = await placeRole(guild, "Администрация", 0xe74c3c, config.roleAdmin, true, ["Администратор"]);
     const senior = await placeRole(guild, "Старший Модератор", 0xe67e22, config.roleSeniorMod, true);
     const moderator = await placeRole(guild, "Модератор", 0xf39c12, config.roleMod, true);
@@ -301,7 +311,7 @@ export const serverStructure: BotFunction = {
     config.roleSeparatorTop = separatorTop.id;
     config.roleSeparatorBottom = separatorBottom.id;
     config.roleVeteran = "";
-    const ladder = [admin.role, senior.role, moderator.role, trainee.role, separatorTop, staff.role, vip.role, friends.role, seed.role, separatorBottom, verified.role, guest.role];
+    const ladder = [server.role, admin.role, senior.role, moderator.role, trainee.role, separatorTop, staff.role, vip.role, friends.role, seed.role, separatorBottom, verified.role, guest.role];
     const ceiling = guild.members.me?.roles.highest.position ?? ladder.length + 1;
     await guild.roles
       .setPositions(ladder.map((role, index) => ({ role: role.id, position: Math.max(1, ceiling - 1 - index) })))
@@ -309,13 +319,24 @@ export const serverStructure: BotFunction = {
         console.error(`[server-structure] порядок ролей: ${error instanceof Error ? error.message : error}`);
       });
     await guild.members.fetch().catch(() => null);
+    const me = guild.members.me ?? (await guild.members.fetchMe().catch(() => null));
+    if (me && !me.roles.cache.has(server.role.id)) {
+      await me.roles.add(server.role, "Статус игрового сервера").catch((error: unknown) => {
+        console.error(`[server-structure] роль бота: ${error instanceof Error ? error.message : error}`);
+      });
+    }
+    for (const member of server.role.members.values()) {
+      if (member.id === me?.id) continue;
+      await member.roles.remove(server.role, "Роль «СЕРВЕРА» только у бота").catch(() => undefined);
+      await sleep(300);
+    }
     await fold(guild, admin.role.id, ["Администрация", "Администратор"]);
     await fold(guild, trainee.role.id, ["Стажер", "Стажёр"]);
     await fold(guild, vip.role.id, ["VIP", "Клановый VIP"]);
     await fold(guild, seed.role.id, ["Сид", "seed", "Seed", "Сидер"]);
     await fold(guild, verified.role.id, ["Верифицированный", "Верефицированный", "Состав"]);
     await dropExtraRoles(guild, new Set(ladder.map((role) => role.id)));
-    created += [admin, senior, moderator, trainee, staff, vip, friends, seed, verified, guest].filter((item) => item.created).length;
+    created += [server, admin, senior, moderator, trainee, staff, vip, friends, seed, verified, guest].filter((item) => item.created).length;
 
     const info = await place(guild, {
       name: "Информация",
