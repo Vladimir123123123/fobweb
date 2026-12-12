@@ -208,7 +208,7 @@ async function ensureRole(guild: Guild, name: string, color: number, envId: stri
 
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Собирает шесть разделов сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Уже созданные каналы переносит, а не дублирует. Личные голосовые и открытые тикеты остаются.",
+  what: "Собирает разделы строго в порядке: Информация, Общение, Голосовой, Рейтинг, Клановый, Служебный. Каналы вне структуры удаляет. Роли не удаляет.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
@@ -228,40 +228,40 @@ export const serverStructure: BotFunction = {
     created += Number(staff.created) + Number(clan.created) + Number(veteran.created) + Number(seed.created) + Number(roster.created);
 
     const info = await place(guild, {
-      name: titled("📌", "Информация"),
+      name: "Информация",
       type: ChannelType.GuildCategory,
       mode: "readonly",
-      aliases: ["📌・Инфо", "Инфо", "Информация"],
+      aliases: ["📌・Информация", "📌・Инфо", "Инфо"],
     });
     const talk = await place(guild, {
-      name: titled("💬", "Общение"),
+      name: "Общение",
       type: ChannelType.GuildCategory,
       mode: "public",
-      aliases: ["Общение", "Общения"],
+      aliases: ["💬・Общение", "Общения"],
     });
     const voice = await place(guild, {
-      name: titled("🔊", "Голосовые комнаты"),
+      name: "Голосовой",
       type: ChannelType.GuildCategory,
       mode: "public",
-      aliases: ["🔊・Голос", "Голос", "Голосовые", "Голосовые комнаты"],
+      aliases: ["🔊・Голосовые комнаты", "🔊・Голос", "Голос", "Голосовые", "Голосовые комнаты"],
     });
     const rating = await place(guild, {
-      name: titled("🏆", "Рейтинги"),
+      name: "Рейтинг",
       type: ChannelType.GuildCategory,
       mode: "readonly",
-      aliases: ["🏆・Рейтинг", "Рейтинг", "Рейтинги"],
+      aliases: ["🏆・Рейтинги", "🏆・Рейтинг", "Рейтинги"],
     });
     const clanRoom = await place(guild, {
-      name: titled("⚔️", "Клановый раздел"),
+      name: "Клановый",
       type: ChannelType.GuildCategory,
       mode: "clan",
-      aliases: ["⚔️・Клан", "Клан", "НАШ", "Клановый раздел"],
+      aliases: ["⚔️・Клановый раздел", "⚔️・Клан", "Клан", "НАШ", "Клановый раздел"],
     });
     const service = await place(guild, {
-      name: titled("🔒", "Служебный раздел"),
+      name: "Служебный",
       type: ChannelType.GuildCategory,
       mode: "staff",
-      aliases: ["🛡️・Менеджмент", "Менеджмент", "Служебный", "Служебный раздел"],
+      aliases: ["🔒・Служебный раздел", "🛡️・Менеджмент", "Менеджмент", "Служебный раздел"],
     });
     const categories = [info, talk, voice, rating, clanRoom, service];
     created += categories.filter((item) => item.created).length;
@@ -445,16 +445,25 @@ async function dropExtra(guild: Guild, keepIds: string[], ticketParentId: string
 }
 
 async function arrange(guild: Guild, groups: [GuildBasedChannel, GuildBasedChannel[]][]) {
-  const positions = groups.flatMap(([category, channels], index) => [
-    { channel: category.id, position: index, lockPermissions: false },
-    ...channels.map((channel, child) => ({
-      channel: channel.id,
-      position: child,
-      parent: category.id,
-      lockPermissions: false,
-    })),
-  ]);
-  await guild.channels.setPositions(positions).catch((error: unknown) => {
-    console.error(`[server-structure] порядок каналов: ${error instanceof Error ? error.message : error}`);
-  });
+  await guild.channels
+    .setPositions(groups.map(([category], index) => ({ channel: category.id, position: index, lockPermissions: false })))
+    .catch((error: unknown) => {
+      console.error(`[server-structure] порядок разделов: ${error instanceof Error ? error.message : error}`);
+    });
+  for (const [category, channels] of groups) {
+    if (!channels.length) continue;
+    await guild.channels
+      .setPositions(
+        channels.map((channel, child) => ({
+          channel: channel.id,
+          position: child,
+          parent: category.id,
+          lockPermissions: false,
+        })),
+      )
+      .catch((error: unknown) => {
+        console.error(`[server-structure] порядок в «${category.name}»: ${error instanceof Error ? error.message : error}`);
+      });
+    await sleep(400);
+  }
 }
