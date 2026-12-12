@@ -104,7 +104,7 @@ async function ensureChannel(
 
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Создаёт недостающие роли, категории и каналы сервера FOB. Уже существующие не удаляет.",
+  what: "Достраивает роли, категории и каналы сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Голосовые внутри «Голос» и открытые тикеты остаются.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
@@ -201,6 +201,34 @@ export const serverStructure: BotFunction = {
     const lobby = await voiceChannel(guild, "Лобби", voice.channel.id);
     const maker = await voiceChannel(guild, "🔊・Создать комнату", voice.channel.id);
     created += Number(lobby.created) + Number(maker.created);
+    const removed = await dropExtra(guild, [
+      info.channel.id,
+      rating.channel.id,
+      requests.channel.id,
+      tickets.channel.id,
+      management.channel.id,
+      clanRoom.channel.id,
+      voice.channel.id,
+      rules.channel.id,
+      clanRules.channel.id,
+      charter.channel.id,
+      news.channel.id,
+      quests.channel.id,
+      party.channel.id,
+      verify.channel.id,
+      join.channel.id,
+      log.channel.id,
+      elo.channel.id,
+      seedBoardChannel.channel.id,
+      clans.channel.id,
+      desk.channel.id,
+      rosterChannel.channel.id,
+      archive.channel.id,
+      calendar.channel.id,
+      meetups.channel.id,
+      lobby.channel.id,
+      maker.channel.id,
+    ], tickets.channel.id, voice.channel.id);
 
     if (rules.created && rules.channel.isTextBased()) {
       await rules.channel.send(`Правила: ${config.siteOrigin}/rules`).catch(() => undefined);
@@ -211,7 +239,7 @@ export const serverStructure: BotFunction = {
     if (charter.created && charter.channel.isTextBased() && !charter.channel.isDMBased()) {
       await charter.channel.send("Персонал пишет сюда устав клана.").catch(() => undefined);
     }
-    console.log(`[server-structure] структура на месте, создано новых объектов: ${created}`);
+    console.log(`[server-structure] структура на месте, создано новых объектов: ${created}, удалено лишних каналов: ${removed}`);
   },
 };
 
@@ -250,6 +278,38 @@ async function forum(guild: Guild, name: string, parentId: string, envId: string
   });
   await sleep(400);
   return { channel, created: true };
+}
+
+async function dropExtra(guild: Guild, keepIds: string[], ticketParentId: string, voiceParentId: string) {
+  const keep = new Set(keepIds);
+  const extra = guild.channels.cache.filter((channel) => {
+    if (keep.has(channel.id) || channel.isThread()) return false;
+    if (channel.parentId === ticketParentId && /^(v-|j-|vip-)/i.test(channel.name)) return false;
+    if (
+      channel.parentId === voiceParentId &&
+      (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const ordered = [
+    ...extra.filter((channel) => channel.type !== ChannelType.GuildCategory).values(),
+    ...extra.filter((channel) => channel.type === ChannelType.GuildCategory).values(),
+  ];
+  let removed = 0;
+  for (const channel of ordered) {
+    const ok = await channel
+      .delete("Канал вне структуры FOB")
+      .then(() => true)
+      .catch((error: unknown) => {
+        console.error(`[server-structure] не удалился #${channel.name}: ${error instanceof Error ? error.message : error}`);
+        return false;
+      });
+    if (ok) removed += 1;
+    await sleep(500);
+  }
+  return removed;
 }
 
 async function allowBot(channel: GuildBasedChannel) {
