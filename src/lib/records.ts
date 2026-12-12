@@ -1,5 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { openDatabase, readFileState, readState, usingMysql, writeState } from "./db.js";
 import type { HistoryRow } from "./nightwatch.js";
 
 export type PlayerRecord = {
@@ -234,9 +235,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function load(): Promise<GameData> {
-  try {
-    const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<GameData>;
+function normalize(parsed: Partial<GameData>): GameData {
     const players: Record<string, PlayerRecord> = {};
     for (const [id, row] of Object.entries(parsed.players ?? {})) players[id] = asPlayer(id, row);
     const catchups: Record<string, Catchup> = {};
@@ -279,29 +278,59 @@ async function load(): Promise<GameData> {
       boards: boardsOf(parsed.boards),
       archived: flagsOf(parsed.archived),
     };
-  } catch {
-    return blank();
+}
+
+async function loadFile(): Promise<GameData> {
+  const parsed = await readFileState();
+  return parsed ? normalize(parsed) : blank();
+}
+
+let memory: GameData | null = null;
+
+async function ensure() {
+  if (memory) return memory;
+  await openDatabase();
+  if (usingMysql()) {
+    const stored = await readState();
+    if (stored) {
+      memory = normalize(stored);
+      return memory;
+    }
+    const fromFile = await readFileState();
+    memory = fromFile ? normalize(fromFile) : blank();
+    await writeState(memory);
+    return memory;
+  }
+  memory = await loadFile();
+  return memory;
+}
+
+function trim(data: GameData) {
+  const keys = Object.keys(data.applied);
+  if (keys.length > 15000) {
+    for (const key of keys.slice(0, keys.length - 12000)) delete data.applied[key];
+  }
+  const archivedKeys = Object.keys(data.archived);
+  if (archivedKeys.length > 2000) {
+    for (const key of archivedKeys.slice(0, archivedKeys.length - 1500)) delete data.archived[key];
   }
 }
 
 export function readGame() {
-  return enqueue(load);
+  return enqueue(async () => structuredClone(await ensure()));
 }
 
 export function changeGame(mutate: (data: GameData) => void) {
   return enqueue(async () => {
-    await mkdir(path.dirname(file), { recursive: true });
-    const data = await load();
+    const data = structuredClone(await ensure());
     mutate(data);
-    const keys = Object.keys(data.applied);
-    if (keys.length > 15000) {
-      for (const key of keys.slice(0, keys.length - 12000)) delete data.applied[key];
+    trim(data);
+    if (usingMysql()) await writeState(data);
+    else {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(data));
     }
-    const archivedKeys = Object.keys(data.archived);
-    if (archivedKeys.length > 2000) {
-      for (const key of archivedKeys.slice(0, archivedKeys.length - 1500)) delete data.archived[key];
-    }
-    await writeFile(file, JSON.stringify(data));
-    return data;
+    memory = data;
+    return structuredClone(data);
   });
 }

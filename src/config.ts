@@ -54,4 +54,9 @@ export const config = {
   calendarChannelId: optional("CALENDAR_CHANNEL_ID"),
   eventsChannelId: optional("EVENTS_CHANNEL_ID"),
   archiveForumId: optional("ARCHIVE_FORUM_ID"),
+  mysqlHost: optional("MYSQL_HOST"),
+  mysqlPort: numberEnv("MYSQL_PORT", 3306),
+  mysqlUser: optional("MYSQL_USER"),
+  mysqlPassword: optional("MYSQL_PASSWORD"),
+  mysqlDatabase: optional("MYSQL_DATABASE"),
 };

@@ -1,5 +1,6 @@
 import { MessageFlags, REST, Routes, type Client } from "discord.js";
 import { config } from "./config.js";
+import { openDatabase } from "./lib/db.js";
 import type { BotFunction } from "./function.js";
 import { archiveTopic } from "./functions/archive-topic.js";
 import { balance } from "./functions/balance.js";
@@ -147,6 +148,12 @@ export function attach(client: Client) {
 }
 
 export async function boot(client: Client) {
+  try {
+    await openDatabase();
+  } catch (error) {
+    console.error(`[db] ${error instanceof Error ? error.message : error}`);
+    return;
+  }
   const structure = functions.find((item) => item.id === "server-structure");
   if (structure?.tick) {
     try {
