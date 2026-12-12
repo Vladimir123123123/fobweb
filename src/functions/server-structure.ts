@@ -251,44 +251,47 @@ async function separators(guild: Guild) {
   return keep;
 }
 
-async function moveRole(guild: Guild, fromName: string, toId: string) {
-  const from = guild.roles.cache.find((role) => role.name === fromName && !role.managed);
-  if (!from || !toId) return;
-  await guild.members.fetch().catch(() => null);
-  for (const member of from.members.values()) {
-    if (member.user.bot || member.roles.cache.has(toId)) continue;
-    await member.roles.add(toId, "Перенос со старой роли").catch(() => undefined);
-    await sleep(300);
+async function fold(guild: Guild, canonicalId: string, names: string[]) {
+  const wanted = new Set(names.map((item) => item.toLowerCase()));
+  for (const role of [...guild.roles.cache.values()]) {
+    if (role.managed || role.id === canonicalId || !wanted.has(role.name.toLowerCase())) continue;
+    for (const member of role.members.values()) {
+      if (member.user.bot || member.roles.cache.has(canonicalId)) continue;
+      await member.roles.add(canonicalId, "Перенос со старой роли").catch(() => undefined);
+      await sleep(300);
+    }
   }
 }
 
-async function dropRole(guild: Guild, name: string) {
-  const role = guild.roles.cache.find((item) => item.name === name && !item.managed);
-  if (!role) return;
-  const removed = await role.delete("Роли нет в сетке FOB").then(() => true).catch((error: unknown) => {
-    console.error(`[server-structure] не удалилась роль ${name}: ${error instanceof Error ? error.message : error}`);
-    return false;
-  });
-  if (removed) await sleep(400);
+async function dropExtraRoles(guild: Guild, keep: ReadonlySet<string>) {
+  const roles = [...guild.roles.cache.values()].sort((a, b) => a.position - b.position);
+  for (const role of roles) {
+    if (keep.has(role.id) || role.managed || role.id === guild.roles.everyone.id) continue;
+    const removed = await role.delete("Роли нет в сетке FOB").then(() => true).catch((error: unknown) => {
+      console.error(`[server-structure] не удалилась роль ${role.name}: ${error instanceof Error ? error.message : error}`);
+      return false;
+    });
+    if (removed) await sleep(500);
+  }
 }
 
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Собирает разделы в порядке Информация, Общение, Голосовой, Рейтинг, Клановый, Служебный и сетку ролей. Лишние роли «Ветеран» и «Состав» удаляет. Две линии «-----------------------------» стоят в сетке и сами по себе никому не выдаются.",
+  what: "Собирает разделы в порядке Информация, Общение, Голосовой, Рейтинг, Клановый, Служебный и сетку ролей. Все роли вне сетки удаляет. Роли интеграций и Server Booster Discord не даёт удалить.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
     await guild.channels.fetch();
     let created = 0;
 
-    const admin = await placeRole(guild, "Администрация", 0xe74c3c, config.roleAdmin, true);
+    const admin = await placeRole(guild, "Администрация", 0xe74c3c, config.roleAdmin, true, ["Администратор"]);
     const senior = await placeRole(guild, "Старший Модератор", 0xe67e22, config.roleSeniorMod, true);
     const moderator = await placeRole(guild, "Модератор", 0xf39c12, config.roleMod, true);
-    const trainee = await placeRole(guild, "Стажер", 0x95a5a6, config.roleTrainee, true);
+    const trainee = await placeRole(guild, "Стажер", 0x95a5a6, config.roleTrainee, true, ["Стажёр"]);
     const staff = await placeRole(guild, "Персонал", 0x5865f2, config.ticketStaffRoleId, true);
     const vip = await placeRole(guild, "VIP", 0xf1c40f, config.roleClanVip, false, ["Клановый VIP"]);
     const friends = await placeRole(guild, "Друзья сообщества", 0xeb459e, config.roleFriends, false);
-    const seed = await placeRole(guild, "Сид", 0x1abc9c, config.roleSeed, false, ["seed", "Seed"]);
+    const seed = await placeRole(guild, "Сид", 0x1abc9c, config.roleSeed, false, ["seed", "Seed", "Сидер"]);
     const verified = await placeRole(guild, "Верифицированный", 0x57f287, config.roleVerified, false, ["Верефицированный"]);
     const guest = await placeRole(guild, "Гость", 0x99aab5, config.roleGuest, false);
     const [separatorTop, separatorBottom] = await separators(guild);
@@ -313,9 +316,13 @@ export const serverStructure: BotFunction = {
       .catch((error: unknown) => {
         console.error(`[server-structure] порядок ролей: ${error instanceof Error ? error.message : error}`);
       });
-    await moveRole(guild, "Состав", verified.role.id);
-    await dropRole(guild, "Ветеран");
-    await dropRole(guild, "Состав");
+    await guild.members.fetch().catch(() => null);
+    await fold(guild, admin.role.id, ["Администрация", "Администратор"]);
+    await fold(guild, trainee.role.id, ["Стажер", "Стажёр"]);
+    await fold(guild, vip.role.id, ["VIP", "Клановый VIP"]);
+    await fold(guild, seed.role.id, ["Сид", "seed", "Seed", "Сидер"]);
+    await fold(guild, verified.role.id, ["Верифицированный", "Верефицированный", "Состав"]);
+    await dropExtraRoles(guild, new Set(ladder.map((role) => role.id)));
     created += [admin, senior, moderator, trainee, staff, vip, friends, seed, verified, guest].filter((item) => item.created).length;
 
     const info = await place(guild, {
