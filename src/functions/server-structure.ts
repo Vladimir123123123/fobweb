@@ -373,7 +373,7 @@ export const serverStructure: BotFunction = {
     const categories = [info, talk, voice, rating, clanRoom, service];
     created += categories.filter((item) => item.created).length;
 
-    const rules = await text(guild, titled("📜", "правила"), info.channel.id, "", "readonly", "Правила сервера FOB.");
+    const rules = await text(guild, titled("📜", "правила"), info.channel.id, config.rulesChannelId, "readonly", "Правила сообщества WARDOGS.");
     const news = await text(guild, titled("📰", "новости"), info.channel.id, "", "readonly", "Новости сервера. Пишет персонал.");
     const verify = await text(
       guild,
@@ -404,15 +404,6 @@ export const serverStructure: BotFunction = {
       "readonly",
       "Кланы на игровом сервере и сколько в каждом игроков.",
     );
-    const clanRules = await text(
-      guild,
-      titled("📋", "правила-клана"),
-      clanRoom.channel.id,
-      config.clanRulesChannelId,
-      "staff",
-      "Правила клана НАШ. Пишет персонал.",
-    );
-    const charter = await text(guild, titled("📘", "устав"), clanRoom.channel.id, config.charterChannelId, "staff", "Устав клана НАШ. Пишет персонал.");
     const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "staff", "Ближайшие мероприятия. Пишет бот.");
     const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "staff", "Запись на мероприятия клана.");
     const clanChat = await text(
@@ -441,7 +432,7 @@ export const serverStructure: BotFunction = {
       aliases: ["архив", "🗄️・архив", "архив-тикетов"],
     });
 
-    const rooms = [rules, news, verify, join, general, party, media, elo, seedBoardChannel, clans, clanRules, charter, calendar, meetups, clanChat, control, archive];
+    const rooms = [rules, news, verify, join, general, party, media, elo, seedBoardChannel, clans, calendar, meetups, clanChat, control, archive];
     created += rooms.filter((item) => item.created).length;
 
     const maker = await place(guild, {
@@ -460,13 +451,14 @@ export const serverStructure: BotFunction = {
     config.managementChannelId = "";
     config.rosterChannelId = "";
     config.questChannelId = "";
+    config.rulesChannelId = rules.channel.id;
     config.verifyChannelId = verify.channel.id;
     config.joinChannelId = join.channel.id;
     config.eloChannelId = elo.channel.id;
     config.seedChannelId = seedBoardChannel.channel.id;
     config.clanChannelId = clans.channel.id;
-    config.clanRulesChannelId = clanRules.channel.id;
-    config.charterChannelId = charter.channel.id;
+    config.clanRulesChannelId = "";
+    config.charterChannelId = "";
     config.calendarChannelId = calendar.channel.id;
     config.eventsChannelId = meetups.channel.id;
     config.archiveForumId = archive.channel.id;
@@ -480,19 +472,10 @@ export const serverStructure: BotFunction = {
       [talk.channel, [general.channel, party.channel, media.channel]],
       [voice.channel, [maker.channel]],
       [rating.channel, [elo.channel, seedBoardChannel.channel, clans.channel]],
-      [clanRoom.channel, [join.channel, clanRules.channel, charter.channel, calendar.channel, meetups.channel, clanChat.channel]],
+      [clanRoom.channel, [join.channel, calendar.channel, meetups.channel, clanChat.channel]],
       [service.channel, [control.channel, archive.channel]],
     ]);
 
-    if (rules.created && rules.channel.isTextBased()) {
-      await rules.channel.send(`Правила: ${config.siteOrigin}/rules`).catch(() => undefined);
-    }
-    if (clanRules.created && clanRules.channel.isTextBased() && !clanRules.channel.isDMBased()) {
-      await clanRules.channel.send("Персонал пишет сюда правила клана.").catch(() => undefined);
-    }
-    if (charter.created && charter.channel.isTextBased() && !charter.channel.isDMBased()) {
-      await charter.channel.send("Персонал пишет сюда устав клана.").catch(() => undefined);
-    }
     console.log(`[server-structure] структура на месте, создано новых объектов: ${created}, удалено лишних каналов: ${removed}`);
   },
 };

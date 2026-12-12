@@ -12,9 +12,11 @@ import { changeGame, readGame, type JoinTicket } from "../lib/records.js";
 import { staffChannelOverwrites } from "../lib/staff.js";
 
 function panelText() {
+  const rules = config.rulesChannelId ? `<#${config.rulesChannelId}>` : "правила";
   return [
     "Вступление в клан.",
-    "Открой тикет и напиши, кто ты и зачем вступаешь.",
+    `Сначала прочитай ${rules}.`,
+    "Потом открой тикет и напиши, кто ты и зачем вступаешь.",
     "Персонал принимает заявку и выдаёт роль «Верифицированный».",
   ].join("\n");
 }
@@ -46,14 +48,20 @@ export const joinPanel: BotFunction = {
     const channel = guild ? await guild.channels.fetch(config.joinChannelId).catch(() => null) : null;
     if (!channel?.isTextBased() || channel.isDMBased()) return;
     const data = await readGame();
-    if (data.joinPanelId) {
-      const existing = await channel.messages.fetch(data.joinPanelId).catch(() => null);
-      if (existing) return;
-    }
     const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId("fob:join:open").setLabel("Подать заявку").setStyle(ButtonStyle.Primary),
     );
-    const message = await channel.send({ content: panelText(), components: [button] });
+    const text = panelText();
+    if (data.joinPanelId) {
+      const existing = await channel.messages.fetch(data.joinPanelId).catch(() => null);
+      if (existing) {
+        if (existing.content !== text || existing.components.length === 0) {
+          await existing.edit({ content: text, components: [button] }).catch(() => undefined);
+        }
+        return;
+      }
+    }
+    const message = await channel.send({ content: text, components: [button] });
     await changeGame((draft) => {
       draft.joinPanelId = message.id;
     });

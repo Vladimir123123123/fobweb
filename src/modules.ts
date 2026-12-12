@@ -27,6 +27,7 @@ import { questList } from "./functions/quest-list.js";
 import { questStart } from "./functions/quest-start.js";
 import { ratingsFeed } from "./functions/ratings-feed.js";
 import { rosterFeed } from "./functions/roster-feed.js";
+import { rulesEmbed } from "./functions/rules-embed.js";
 import { roleGrant } from "./functions/role-grant.js";
 import { roleJoin } from "./functions/role-join.js";
 import { roleRevoke } from "./functions/role-revoke.js";
@@ -69,6 +70,7 @@ function active(id: string) {
 
 export const functions: BotFunction[] = [
   serverStructure,
+  rulesEmbed,
   serverStatus,
   guestRole,
   botControl,
@@ -168,6 +170,14 @@ export async function boot(client: Client) {
       await structure.tick(client);
     } catch (error) {
       console.error(`[server-structure] ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  const rules = functions.find((item) => item.id === "rules-embed");
+  if (rules?.tick && active(rules.id)) {
+    try {
+      await rules.tick(client);
+    } catch (error) {
+      console.error(`[rules-embed] ${error instanceof Error ? error.message : error}`);
     }
   }
   void registerCommands().catch((error: unknown) => {

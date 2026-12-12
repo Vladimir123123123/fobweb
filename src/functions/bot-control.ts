@@ -9,6 +9,7 @@ import { isStaff } from "../lib/staff.js";
 import { calendarFeed } from "./calendar-feed.js";
 import { eloSync } from "./elo-sync.js";
 import { ratingsFeed } from "./ratings-feed.js";
+import { rulesEmbed } from "./rules-embed.js";
 import { serverStructure } from "./server-structure.js";
 
 const running = new Set<string>();
@@ -59,6 +60,7 @@ async function statusText() {
   const [data, snap] = await Promise.all([readGame(), readServer()]);
   const online = snap ? `${snap.online}${snap.max ? `/${snap.max}` : ""}` : "нет ответа";
   const channels = [
+    ["правила", config.rulesChannelId],
     ["верификация", config.verifyChannelId],
     ["рейтинг ELO", config.eloChannelId],
     ["сид", config.seedChannelId],
@@ -91,6 +93,7 @@ async function runAction(interaction: ButtonInteraction, action: string) {
   try {
     if (action === "rebuild") {
       await serverStructure.tick?.(interaction.client);
+      await rulesEmbed.tick?.(interaction.client);
       await ensurePanel(interaction.client);
       await interaction.editReply("Сервер пересобран.");
       return;

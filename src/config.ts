@@ -48,6 +48,7 @@ export const config = {
   roleSeparatorBottom: optional("ROLE_SEPARATOR_BOTTOM"),
   roleRoster: optional("ROLE_ROSTER"),
   verifyChannelId: optional("VERIFY_CHANNEL_ID"),
+  rulesChannelId: optional("RULES_CHANNEL_ID"),
   ticketCategoryId: optional("TICKET_CATEGORY_ID"),
   ticketStaffRoleId: optional("TICKET_STAFF_ROLE_ID"),
   questChannelId: optional("QUEST_CHANNEL_ID"),
