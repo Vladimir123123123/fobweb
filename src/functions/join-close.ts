@@ -52,7 +52,7 @@ export const joinClose: BotFunction = {
         delete draft.joins[interaction.channelId];
       });
       await refreshRoster(interaction.client).catch(() => undefined);
-      await notify(interaction, ticket.discordId, "Заявка принята. Тебе выдана роль «Верифицированный»: открылись календарь и запись на мероприятия.");
+      await notify(interaction, ticket.discordId, "Заявка принята. Тебе выдана роль «Верифицированный».");
       await logLine(interaction.client, `В состав принят <@${ticket.discordId}>`);
     } else {
       await changeGame((draft) => {

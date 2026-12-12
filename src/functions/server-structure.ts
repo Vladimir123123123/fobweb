@@ -14,7 +14,7 @@ import { sleep } from "../util.js";
 
 const reason = "Структура сервера FOB";
 
-type Mode = "public" | "readonly" | "staff" | "clan" | "clan-talk";
+type Mode = "public" | "readonly" | "staff";
 type Kind = ChannelType.GuildCategory | ChannelType.GuildText | ChannelType.GuildVoice | ChannelType.GuildForum;
 
 const see = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions];
@@ -46,7 +46,6 @@ function titled(icon: string, name: string) {
 function overwrites(guild: Guild, mode: Mode): OverwriteResolvable[] | undefined {
   if (mode === "public") return undefined;
   const everyone = guild.roles.everyone.id;
-  const roster = config.roleVerified || config.roleRoster;
   const botId = guild.client.user?.id;
   const bot: OverwriteResolvable | null = botId ? { id: botId, allow: moderate } : null;
   if (mode === "readonly") {
@@ -68,13 +67,6 @@ function overwrites(guild: Guild, mode: Mode): OverwriteResolvable[] | undefined
   }
   const rows: OverwriteResolvable[] = [{ id: everyone, deny: [PermissionFlagsBits.ViewChannel] }];
   for (const id of staffRoleIds()) rows.push({ id, allow: moderate });
-  if ((mode === "clan" || mode === "clan-talk") && roster) {
-    rows.push(
-      mode === "clan-talk"
-        ? { id: roster, allow: write }
-        : { id: roster, allow: see, deny: [PermissionFlagsBits.SendMessages] },
-    );
-  }
   if (bot) rows.push(bot);
   return rows;
 }
@@ -352,7 +344,7 @@ export const serverStructure: BotFunction = {
     const clanRoom = await place(guild, {
       name: "Клановый",
       type: ChannelType.GuildCategory,
-      mode: "clan",
+      mode: "staff",
       aliases: ["⚔️・Клановый раздел", "⚔️・Клан", "Клан", "НАШ", "Клановый раздел"],
     });
     const service = await place(guild, {
@@ -380,7 +372,7 @@ export const serverStructure: BotFunction = {
       clanRoom.channel.id,
       config.joinChannelId,
       "readonly",
-      "Тикет на вступление в клан НАШ. Канал виден всем, остальные каналы раздела — только составу.",
+      "Тикет на вступление в клан НАШ. Этот канал виден всем, остальные каналы раздела — только персоналу.",
     );
     const general = await text(guild, titled("💬", "общий"), talk.channel.id, "", "public", "Общий чат сервера.");
     const party = await text(guild, titled("🎮", "поиск-пати"), talk.channel.id, "", "public", "Сбор пати.");
@@ -400,19 +392,19 @@ export const serverStructure: BotFunction = {
       titled("📋", "правила-клана"),
       clanRoom.channel.id,
       config.clanRulesChannelId,
-      "clan",
+      "staff",
       "Правила клана НАШ. Пишет персонал.",
     );
-    const charter = await text(guild, titled("📘", "устав"), clanRoom.channel.id, config.charterChannelId, "clan", "Устав клана НАШ. Пишет персонал.");
-    const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "clan", "Ближайшие мероприятия. Пишет бот.");
-    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "clan", "Запись на мероприятия клана.");
+    const charter = await text(guild, titled("📘", "устав"), clanRoom.channel.id, config.charterChannelId, "staff", "Устав клана НАШ. Пишет персонал.");
+    const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "staff", "Ближайшие мероприятия. Пишет бот.");
+    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "staff", "Запись на мероприятия клана.");
     const clanChat = await text(
       guild,
       titled("💬", "наш-чат"),
       clanRoom.channel.id,
       "",
-      "clan-talk",
-      "Чат клана НАШ. Видят люди с ролью «Верифицированный».",
+      "staff",
+      "Чат клана НАШ. Видит персонал.",
     );
     const control = await text(
       guild,

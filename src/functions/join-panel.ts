@@ -12,12 +12,9 @@ import { changeGame, readGame, type JoinTicket } from "../lib/records.js";
 import { staffChannelOverwrites } from "../lib/staff.js";
 
 function panelText() {
-  const rules = config.clanRulesChannelId ? `<#${config.clanRulesChannelId}>` : "«📋・правила-клана»";
-  const charter = config.charterChannelId ? `<#${config.charterChannelId}>` : "«устав»";
   return [
     "Вступление в клан.",
-    `Сначала прочитай ${rules} и ${charter}.`,
-    "Потом открой тикет и напиши, кто ты и зачем вступаешь.",
+    "Открой тикет и напиши, кто ты и зачем вступаешь.",
     "Персонал принимает заявку и выдаёт роль «Верифицированный».",
   ].join("\n");
 }
