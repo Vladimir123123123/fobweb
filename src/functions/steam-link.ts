@@ -11,7 +11,7 @@ export const steamLink: BotFunction = {
     .setDescription("Как привязать Steam")
     .setDescriptionLocalization(Locale.Russian, "Как привязать Steam"),
   async run(interaction) {
-    const where = config.verifyChannelId ? `<#${config.verifyChannelId}>` : "канале «верификация»";
+    const where = config.verifyChannelId ? `<#${config.verifyChannelId}>` : "канале «✅・верификация»";
     await interaction.editReply(
       `Привязка Steam открывается тикетом в ${where}. Нажми кнопку и впиши SteamID64 или ссылку на профиль. После подтверждения персоналом придёт привязка, и прошлые матчи подтянутся в рейтинг.`,
     );

@@ -113,7 +113,7 @@ export function attach(client: Client) {
         if (!item?.run) return;
         if (RETIRED.has(item.id)) {
           await interaction.reply({
-            content: "Сайт оставлен для покупки VIP. Рейтинг — /elo, сид — /seed. Steam привязывается тикетом в канале «верификация».",
+            content: "Сайт оставлен для покупки VIP. Рейтинг — /elo, сид — /seed. Steam привязывается тикетом в канале «✅・верификация».",
             flags: MessageFlags.Ephemeral,
           });
           return;

@@ -33,7 +33,7 @@ export const eloBoard: BotFunction = {
     } else if (mine?.verified && mine.games) {
       lines.push("", `Ты **${place}** место: ${mine.rating}, уровень ${eloLevel(mine.rating)}, ${mine.wins}W/${mine.losses}L.`);
     } else {
-      lines.push("", "Место в топе открывается тикетом в канале «верификация»: туда нужно вписать Steam ID или ссылку на профиль.");
+      lines.push("", "Место в топе открывается тикетом в канале «✅・верификация»: туда нужно вписать Steam ID или ссылку на профиль.");
     }
     await interaction.editReply(lines.join("\n").slice(0, 2000));
   },

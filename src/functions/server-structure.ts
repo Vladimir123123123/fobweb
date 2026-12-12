@@ -70,6 +70,43 @@ async function ensureRole(guild: Guild, name: string, color: number, envId: stri
   return { role, created: true };
 }
 
+function titled(icon: string, name: string) {
+  return `${icon}・${name}`;
+}
+
+function findChannel(guild: Guild, name: string, type: ChannelType, parentId: string | undefined) {
+  return guild.channels.cache.find(
+    (channel) =>
+      channel.type === type &&
+      channel.name.toLowerCase() === name.toLowerCase() &&
+      (parentId ? channel.parentId === parentId : channel.type === ChannelType.GuildCategory || !parentId),
+  );
+}
+
+async function renameTo(channel: GuildBasedChannel, name: string) {
+  if (channel.isThread() || channel.name.toLowerCase() === name.toLowerCase()) return channel;
+  await channel.setName(name, reason).catch((error: unknown) => {
+    console.error(`[server-structure] не переименовался #${channel.name}: ${error instanceof Error ? error.message : error}`);
+  });
+  await sleep(400);
+  return channel;
+}
+
+async function reuseChannel(guild: Guild, name: string, type: ChannelType, parentId: string | undefined, envId: string) {
+  if (envId) {
+    const current = await guild.channels.fetch(envId).catch(() => null);
+    if (current && current.type === type) return renameTo(current, name);
+  }
+  const named = findChannel(guild, name, type, parentId);
+  if (named) return named;
+  const mark = name.indexOf("・");
+  const plain = mark === -1 ? "" : name.slice(mark + 1);
+  if (!plain) return null;
+  const legacy = findChannel(guild, plain, type, parentId);
+  if (!legacy) return null;
+  return renameTo(legacy, name);
+}
+
 async function ensureChannel(
   guild: Guild,
   name: string,
@@ -79,17 +116,8 @@ async function ensureChannel(
   mode: Mode,
   topic?: string,
 ) {
-  if (envId) {
-    const current = await guild.channels.fetch(envId).catch(() => null);
-    if (current && current.type === type) return { channel: current, created: false };
-  }
-  const named = guild.channels.cache.find(
-    (channel) =>
-      channel.type === type &&
-      channel.name.toLowerCase() === name.toLowerCase() &&
-      (parentId ? channel.parentId === parentId : channel.type === ChannelType.GuildCategory || !parentId),
-  );
-  if (named) return { channel: named, created: false };
+  const existing = await reuseChannel(guild, name, type, parentId, envId);
+  if (existing) return { channel: existing, created: false };
   const channel = await guild.channels.create({
     name,
     type,
@@ -104,7 +132,7 @@ async function ensureChannel(
 
 export const serverStructure: BotFunction = {
   id: "server-structure",
-  what: "Достраивает роли, категории и каналы сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Голосовые внутри «Голос» и открытые тикеты остаются.",
+  what: "Достраивает роли, категории и каналы сервера FOB и удаляет каналы вне этой структуры. Роли не удаляет. Голосовые внутри «🔊・Голос» и открытые тикеты остаются.",
   async tick(client) {
     const guild = await client.guilds.fetch(config.guildId);
     await guild.roles.fetch();
@@ -123,13 +151,13 @@ export const serverStructure: BotFunction = {
     config.roleRoster = roster.role.id;
     created += Number(staff.created) + Number(clan.created) + Number(veteran.created) + Number(seed.created) + Number(roster.created);
 
-    const info = await category(guild, "Инфо", "public");
-    const rating = await category(guild, "Рейтинг", "public");
-    const requests = await category(guild, "Заявки", "public");
-    const tickets = await category(guild, "Тикеты", "staff");
-    const management = await category(guild, "Менеджмент", "staff");
-    const clanRoom = await category(guild, "Клан", "clan");
-    const voice = await category(guild, "Голос", "public");
+    const info = await category(guild, titled("📌", "Инфо"), "public");
+    const rating = await category(guild, titled("🏆", "Рейтинг"), "public");
+    const requests = await category(guild, titled("📥", "Заявки"), "public");
+    const tickets = await category(guild, titled("🎫", "Тикеты"), "staff");
+    const management = await category(guild, titled("🛡️", "Менеджмент"), "staff");
+    const clanRoom = await category(guild, titled("⚔️", "Клан"), "clan");
+    const voice = await category(guild, titled("🔊", "Голос"), "public");
     created +=
       Number(info.created) +
       Number(rating.created) +
@@ -139,15 +167,15 @@ export const serverStructure: BotFunction = {
       Number(clanRoom.created) +
       Number(voice.created);
 
-    const rules = await text(guild, "правила", info.channel.id, "", "readonly", "Правила сервера FOB.");
-    const clanRules = await text(guild, "правила-клана", info.channel.id, config.clanRulesChannelId, "readonly", "Правила клана. Пишет персонал.");
-    const charter = await text(guild, "устав", info.channel.id, config.charterChannelId, "readonly", "Устав клана. Пишет персонал.");
-    const news = await text(guild, "новости", info.channel.id, "", "readonly", "Новости сервера.");
-    const quests = await text(guild, "квесты", info.channel.id, config.questChannelId, "readonly", "Готовые квесты. Награда забирается на сайте.");
-    const party = await text(guild, "поиск-пати", requests.channel.id, "", "public", "Сбор пати.");
+    const rules = await text(guild, titled("📜", "правила"), info.channel.id, "", "readonly", "Правила сервера FOB.");
+    const clanRules = await text(guild, titled("📋", "правила-клана"), info.channel.id, config.clanRulesChannelId, "readonly", "Правила клана. Пишет персонал.");
+    const charter = await text(guild, titled("📘", "устав"), info.channel.id, config.charterChannelId, "readonly", "Устав клана. Пишет персонал.");
+    const news = await text(guild, titled("📰", "новости"), info.channel.id, "", "readonly", "Новости сервера.");
+    const quests = await text(guild, titled("🎯", "квесты"), info.channel.id, config.questChannelId, "readonly", "Готовые квесты. Награда забирается на сайте.");
+    const party = await text(guild, titled("🎮", "поиск-пати"), requests.channel.id, "", "public", "Сбор пати.");
     const verify = await text(
       guild,
-      "верификация",
+      titled("✅", "верификация"),
       requests.channel.id,
       config.verifyChannelId,
       "readonly",
@@ -155,21 +183,21 @@ export const serverStructure: BotFunction = {
     );
     const join = await text(
       guild,
-      "вступление",
+      titled("📝", "вступление"),
       requests.channel.id,
       config.joinChannelId,
       "readonly",
       "Тикет на вступление в клан.",
     );
-    const log = await text(guild, "журнал", tickets.channel.id, config.logChannelId, "staff", "Привязки Discord и служебные записи.");
-    const elo = await text(guild, "рейтинг-elo", rating.channel.id, config.eloChannelId, "readonly", "Топ ELO. Пишет бот.");
-    const seedBoardChannel = await text(guild, "рейтинг-сид", rating.channel.id, config.seedChannelId, "readonly", "Топ сида за сегодня. Пишет бот.");
-    const clans = await text(guild, "топ-кланов", rating.channel.id, config.clanChannelId, "readonly", "Кланы на игровом сервере и сколько в каждом игроков.");
-    const desk = await text(guild, "менеджмент", management.channel.id, config.managementChannelId, "staff", "Канал персонала.");
-    const rosterChannel = await text(guild, "состав", management.channel.id, config.rosterChannelId, "staff", "Список состава клана. Пишет бот.");
-    const archive = await forum(guild, "архив", management.channel.id, config.archiveForumId);
-    const calendar = await text(guild, "календарь", clanRoom.channel.id, config.calendarChannelId, "clan", "Ближайшие мероприятия. Пишет бот.");
-    const meetups = await text(guild, "мероприятия", clanRoom.channel.id, config.eventsChannelId, "clan", "Запись на мероприятия.");
+    const log = await text(guild, titled("📒", "журнал"), tickets.channel.id, config.logChannelId, "staff", "Привязки Discord и служебные записи.");
+    const elo = await text(guild, titled("🏅", "рейтинг-elo"), rating.channel.id, config.eloChannelId, "readonly", "Топ ELO. Пишет бот.");
+    const seedBoardChannel = await text(guild, titled("🌱", "рейтинг-сид"), rating.channel.id, config.seedChannelId, "readonly", "Топ сида за сегодня. Пишет бот.");
+    const clans = await text(guild, titled("🏰", "топ-кланов"), rating.channel.id, config.clanChannelId, "readonly", "Кланы на игровом сервере и сколько в каждом игроков.");
+    const desk = await text(guild, titled("🛡️", "менеджмент"), management.channel.id, config.managementChannelId, "staff", "Канал персонала.");
+    const rosterChannel = await text(guild, titled("👥", "состав"), management.channel.id, config.rosterChannelId, "staff", "Список состава клана. Пишет бот.");
+    const archive = await forum(guild, titled("🗄️", "архив"), management.channel.id, config.archiveForumId);
+    const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "clan", "Ближайшие мероприятия. Пишет бот.");
+    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "clan", "Запись на мероприятия.");
     created += [rules, clanRules, charter, news, quests, party, verify, join, log, elo, seedBoardChannel, clans, desk, rosterChannel, archive, calendar, meetups].filter(
       (item) => item.created,
     ).length;
@@ -198,8 +226,8 @@ export const serverStructure: BotFunction = {
     await allowBot(meetups.channel);
     await allowBot(archive.channel);
 
-    const lobby = await voiceChannel(guild, "Лобби", voice.channel.id);
-    const maker = await voiceChannel(guild, "🔊・Создать комнату", voice.channel.id);
+    const lobby = await voiceChannel(guild, titled("🎧", "Лобби"), voice.channel.id);
+    const maker = await voiceChannel(guild, titled("🔊", "Создать комнату"), voice.channel.id);
     created += Number(lobby.created) + Number(maker.created);
     const removed = await dropExtra(guild, [
       info.channel.id,
@@ -259,14 +287,8 @@ function voiceChannel(guild: Guild, name: string, parentId: string) {
 }
 
 async function forum(guild: Guild, name: string, parentId: string, envId: string) {
-  if (envId) {
-    const current = await guild.channels.fetch(envId).catch(() => null);
-    if (current?.type === ChannelType.GuildForum) return { channel: current, created: false };
-  }
-  const named = guild.channels.cache.find(
-    (channel) => channel.type === ChannelType.GuildForum && channel.name.toLowerCase() === name.toLowerCase() && channel.parentId === parentId,
-  );
-  if (named && named.type === ChannelType.GuildForum) return { channel: named, created: false };
+  const existing = await reuseChannel(guild, name, ChannelType.GuildForum, parentId, envId);
+  if (existing?.type === ChannelType.GuildForum) return { channel: existing, created: false };
   const channel = await guild.channels.create({
     name,
     type: ChannelType.GuildForum,

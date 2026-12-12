@@ -12,7 +12,7 @@ import { changeGame, readGame, type JoinTicket } from "../lib/records.js";
 import { hasRole } from "../lib/staff.js";
 
 function panelText() {
-  const rules = config.clanRulesChannelId ? `<#${config.clanRulesChannelId}>` : "«правила-клана»";
+  const rules = config.clanRulesChannelId ? `<#${config.clanRulesChannelId}>` : "«📋・правила-клана»";
   const charter = config.charterChannelId ? `<#${config.charterChannelId}>` : "«устав»";
   return [
     "Вступление в клан.",
