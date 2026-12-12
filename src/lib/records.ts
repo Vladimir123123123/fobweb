@@ -55,8 +55,11 @@ export type ClanEvent = {
   places: number;
   signups: string[];
   names: Record<string, string>;
+  specs: Record<string, string[]>;
   messageId: string;
   closed: boolean;
+  pingDay: boolean;
+  pingHour: boolean;
 };
 
 export type SeedDay = {
@@ -168,6 +171,14 @@ function eventsOf(value: unknown) {
         if (typeof name === "string") names[userId] = name.slice(0, 64);
       }
     }
+    const specs: Record<string, string[]> = {};
+    if (row.specs && typeof row.specs === "object") {
+      for (const [userId, list] of Object.entries(row.specs)) {
+        if (!Array.isArray(list)) continue;
+        const picked = list.filter((item) => typeof item === "string").slice(0, 3);
+        if (picked.length) specs[userId] = picked;
+      }
+    }
     events[id] = {
       id: String(row.id || id),
       title: String(row.title).slice(0, 80),
@@ -177,8 +188,11 @@ function eventsOf(value: unknown) {
       places: Math.max(0, Number(row.places) || 0),
       signups: Array.isArray(row.signups) ? row.signups.filter((item) => typeof item === "string") : [],
       names,
+      specs,
       messageId: String(row.messageId || ""),
       closed: row.closed === true,
+      pingDay: row.pingDay === true,
+      pingHour: row.pingHour === true,
     };
   }
   return events;

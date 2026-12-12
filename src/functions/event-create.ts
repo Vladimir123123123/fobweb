@@ -1,14 +1,14 @@
 import { Locale, SlashCommandBuilder } from "discord.js";
 import { config } from "../config.js";
 import type { BotFunction } from "../function.js";
-import { eventButtons, eventText, refreshCalendar } from "../lib/clan-boards.js";
+import { eventRows, eventText, refreshCalendar, tellClan } from "../lib/clan-boards.js";
 import { changeGame, type ClanEvent } from "../lib/records.js";
 import { isStaff } from "../lib/staff.js";
 import { parseWhen } from "../lib/when.js";
 
 export const eventCreate: BotFunction = {
   id: "event-create",
-  what: "Команда /event: персонал создаёт мероприятие, на которое состав записывается кнопкой.",
+  what: "Команда /event: персонал создаёт мероприятие. Участник с [FOB] выбирает до 3 специальностей.",
   command: new SlashCommandBuilder()
     .setName("event")
     .setNameLocalization(Locale.Russian, "мероприятие")
@@ -48,12 +48,15 @@ export const eventCreate: BotFunction = {
       places,
       signups: [],
       names: {},
+      specs: {},
       messageId: "",
       closed: false,
+      pingDay: false,
+      pingHour: false,
     };
     const message = await channel.send({
       content: eventText(event),
-      components: [eventButtons(id)],
+      components: eventRows(id),
       allowedMentions: { parse: [] },
     });
     event.messageId = message.id;
@@ -61,6 +64,11 @@ export const eventCreate: BotFunction = {
       draft.events[id] = event;
     });
     await refreshCalendar(interaction.client).catch(() => undefined);
-    await interaction.editReply(`Мероприятие **${title}** опубликовано в <#${channel.id}>.`);
+    const url = `https://discord.com/channels/${config.guildId}/${channel.id}/${message.id}`;
+    await tellClan(interaction.client, [`Новое мероприятие **${title}** — ${when}.`, `Запись и до 3 специальностей: ${url}`].join("\n")).catch(
+      () => undefined,
+    );
+    const date = event.at ? "" : " Дата не распознана, напоминания за сутки и за час не придут. Формат: 20.12.2026 19:00.";
+    await interaction.editReply(`Мероприятие **${title}** опубликовано в <#${channel.id}>, календаре и чате клана.${date}`);
   },
 };

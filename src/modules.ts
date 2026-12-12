@@ -10,7 +10,9 @@ import { eloBoard } from "./functions/elo-board.js";
 import { eloHistory } from "./functions/elo-history.js";
 import { eloSync } from "./functions/elo-sync.js";
 import { eventCreate } from "./functions/event-create.js";
+import { eventRemind } from "./functions/event-remind.js";
 import { eventSignup } from "./functions/event-signup.js";
+import { fobRole } from "./functions/fob-role.js";
 import { guestRole } from "./functions/guest-role.js";
 import { joinClose } from "./functions/join-close.js";
 import { joinPanel } from "./functions/join-panel.js";
@@ -73,6 +75,7 @@ export const functions: BotFunction[] = [
   rulesEmbed,
   serverStatus,
   guestRole,
+  fobRole,
   botControl,
   voiceRooms,
   seedWatch,
@@ -91,6 +94,7 @@ export const functions: BotFunction[] = [
   joinClose,
   eventCreate,
   eventSignup,
+  eventRemind,
   archiveTopic,
   linkRequest,
   linkButton,
@@ -139,6 +143,11 @@ export function attach(client: Client) {
       if (interaction.isButton()) {
         for (const item of functions) {
           if (await item.button?.(interaction)) return;
+        }
+      }
+      if (interaction.isStringSelectMenu()) {
+        for (const item of functions) {
+          if (await item.select?.(interaction)) return;
         }
       }
     } catch (error) {

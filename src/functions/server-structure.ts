@@ -14,7 +14,7 @@ import { sleep } from "../util.js";
 
 const reason = "Структура сервера FOB";
 
-type Mode = "public" | "readonly" | "staff" | "bot";
+type Mode = "public" | "readonly" | "staff" | "bot" | "clan" | "clan-chat";
 type Kind = ChannelType.GuildCategory | ChannelType.GuildText | ChannelType.GuildVoice | ChannelType.GuildForum;
 
 const see = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions];
@@ -80,8 +80,17 @@ function overwrites(guild: Guild, mode: Mode): OverwriteResolvable[] | undefined
     if (bot) rows.push(bot);
     return rows;
   }
+  const quiet = [
+    PermissionFlagsBits.SendMessages,
+    PermissionFlagsBits.CreatePublicThreads,
+    PermissionFlagsBits.CreatePrivateThreads,
+    PermissionFlagsBits.SendMessagesInThreads,
+  ];
   const rows: OverwriteResolvable[] = [{ id: everyone, deny: [PermissionFlagsBits.ViewChannel] }];
   for (const id of staffRoleIds()) rows.push({ id, allow: moderate });
+  if ((mode === "clan" || mode === "clan-chat") && config.roleFob) {
+    rows.push(mode === "clan-chat" ? { id: config.roleFob, allow: write } : { id: config.roleFob, allow: see, deny: quiet });
+  }
   if (bot) rows.push(bot);
   return rows;
 }
@@ -208,17 +217,25 @@ function isSeparatorName(name: string) {
   return /^[\s\u200b\u200c\u200d\u2060\u2800\u3164\u00a0\ufeff\-–—―─━═▬_~·.]+$/.test(name);
 }
 
-async function placeRole(guild: Guild, name: string, color: number, envId: string, mentionable: boolean, aliases: string[] = []) {
+async function placeRole(
+  guild: Guild,
+  name: string,
+  color: number,
+  envId: string,
+  mentionable: boolean,
+  aliases: string[] = [],
+  hoist = true,
+) {
   const names = new Set([name, ...aliases].map((item) => item.toLowerCase()));
   let role = envId ? await guild.roles.fetch(envId).catch(() => null) : null;
   if (!role) role = guild.roles.cache.find((item) => !item.managed && names.has(item.name.toLowerCase())) ?? null;
   if (!role) {
-    role = await guild.roles.create({ name, color, hoist: true, mentionable, permissions: [], reason });
+    role = await guild.roles.create({ name, color, hoist, mentionable, permissions: [], reason });
     await sleep(400);
     return { role, created: true };
   }
-  if (role.name !== name || role.color !== color || !role.hoist || role.mentionable !== mentionable) {
-    await role.edit({ name, color, hoist: true, mentionable, reason }).catch((error: unknown) => {
+  if (role.name !== name || role.color !== color || role.hoist !== hoist || role.mentionable !== mentionable) {
+    await role.edit({ name, color, hoist, mentionable, reason }).catch((error: unknown) => {
       console.error(`[server-structure] роль ${role?.name}: ${error instanceof Error ? error.message : error}`);
     });
     await sleep(300);
@@ -306,6 +323,7 @@ export const serverStructure: BotFunction = {
     const friends = await placeRole(guild, "Друзья сообщества", 0xeb459e, config.roleFriends, false);
     const seed = await placeRole(guild, "Сид", 0x1abc9c, config.roleSeed, false, ["seed", "Seed", "Сидер"]);
     const verified = await placeRole(guild, "Верифицированный", 0x57f287, config.roleVerified, false, ["Верефицированный"]);
+    const fob = await placeRole(guild, "FOB", 0xe67e22, config.roleFob, false, [], false);
     const guest = await placeRole(guild, "Гость", 0x99aab5, config.roleGuest, false);
     const [separatorTop, separatorBottom] = await separators(guild);
     config.roleAdmin = admin.role.id;
@@ -317,12 +335,13 @@ export const serverStructure: BotFunction = {
     config.roleFriends = friends.role.id;
     config.roleSeed = seed.role.id;
     config.roleVerified = verified.role.id;
+    config.roleFob = fob.role.id;
     config.roleRoster = verified.role.id;
     config.roleGuest = guest.role.id;
     config.roleSeparatorTop = separatorTop.id;
     config.roleSeparatorBottom = separatorBottom.id;
     config.roleVeteran = "";
-    const ladder = [server.role, admin.role, senior.role, moderator.role, trainee.role, separatorTop, staff.role, vip.role, friends.role, seed.role, separatorBottom, verified.role, guest.role];
+    const ladder = [server.role, admin.role, senior.role, moderator.role, trainee.role, separatorTop, staff.role, vip.role, friends.role, seed.role, separatorBottom, fob.role, verified.role, guest.role];
     const ceiling = guild.members.me?.roles.highest.position ?? ladder.length + 1;
     await guild.roles
       .setPositions(ladder.map((role, index) => ({ role: role.id, position: Math.max(1, ceiling - 1 - index) })))
@@ -347,7 +366,7 @@ export const serverStructure: BotFunction = {
     await fold(guild, seed.role.id, ["Сид", "seed", "Seed", "Сидер"]);
     await fold(guild, verified.role.id, ["Верифицированный", "Верефицированный", "Состав"]);
     await dropExtraRoles(guild, new Set(ladder.map((role) => role.id)));
-    created += [server, admin, senior, moderator, trainee, staff, vip, friends, seed, verified, guest].filter((item) => item.created).length;
+    created += [server, admin, senior, moderator, trainee, staff, vip, friends, seed, fob, verified, guest].filter((item) => item.created).length;
 
     const info = await place(guild, {
       name: "Информация",
@@ -376,7 +395,7 @@ export const serverStructure: BotFunction = {
     const clanRoom = await place(guild, {
       name: "Клановый",
       type: ChannelType.GuildCategory,
-      mode: "staff",
+      mode: "clan",
       aliases: ["⚔️・Клановый раздел", "⚔️・Клан", "Клан", "НАШ", "Клановый раздел"],
     });
     const service = await place(guild, {
@@ -411,7 +430,7 @@ export const serverStructure: BotFunction = {
       clanRoom.channel.id,
       config.joinChannelId,
       "readonly",
-      "Тикет на вступление в клан НАШ. Этот канал виден всем, остальные каналы раздела — только персоналу.",
+      "Тикет на вступление в клан НАШ. Этот канал виден всем. Календарь, мероприятия и чат клана видны тем, у кого в нике есть [FOB].",
     );
     const general = await text(guild, titled("💬", "общий"), talk.channel.id, "", "public", "Общий чат сервера.");
     const party = await text(guild, titled("🎮", "поиск-пати"), talk.channel.id, "", "public", "Сбор пати.");
@@ -426,15 +445,29 @@ export const serverStructure: BotFunction = {
       "readonly",
       "Кланы на игровом сервере и сколько в каждом игроков.",
     );
-    const calendar = await text(guild, titled("📅", "календарь"), clanRoom.channel.id, config.calendarChannelId, "staff", "Ближайшие мероприятия. Пишет бот.");
-    const meetups = await text(guild, titled("🎉", "мероприятия"), clanRoom.channel.id, config.eventsChannelId, "staff", "Запись на мероприятия клана.");
+    const calendar = await text(
+      guild,
+      titled("📅", "календарь"),
+      clanRoom.channel.id,
+      config.calendarChannelId,
+      "clan",
+      "Ближайшие мероприятия. Видят те, у кого в нике есть [FOB]. Пишет бот.",
+    );
+    const meetups = await text(
+      guild,
+      titled("🎉", "мероприятия"),
+      clanRoom.channel.id,
+      config.eventsChannelId,
+      "clan",
+      "Запись на мероприятия клана. До 3 специальностей. Видят те, у кого в нике есть [FOB].",
+    );
     const clanChat = await text(
       guild,
       titled("💬", "наш-чат"),
       clanRoom.channel.id,
-      "",
-      "staff",
-      "Чат клана НАШ. Видит персонал.",
+      config.clanChatChannelId,
+      "clan-chat",
+      "Чат клана. Пишут те, у кого в нике есть [FOB].",
     );
     const control = await text(
       guild,
@@ -483,6 +516,7 @@ export const serverStructure: BotFunction = {
     config.charterChannelId = "";
     config.calendarChannelId = calendar.channel.id;
     config.eventsChannelId = meetups.channel.id;
+    config.clanChatChannelId = clanChat.channel.id;
     config.archiveForumId = archive.channel.id;
     config.controlChannelId = control.channel.id;
 

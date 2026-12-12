@@ -1,6 +1,7 @@
 import type {
   ButtonInteraction,
   ChatInputCommandInteraction,
+  StringSelectMenuInteraction,
   Client,
   GuildMember,
   RESTPostAPIChatInputApplicationCommandsJSONBody,
@@ -18,4 +19,5 @@ export type BotFunction = {
   command?: { name: string; toJSON(): RESTPostAPIChatInputApplicationCommandsJSONBody };
   run?: (interaction: ChatInputCommandInteraction) => Promise<void>;
   button?: (interaction: ButtonInteraction) => Promise<boolean>;
+  select?: (interaction: StringSelectMenuInteraction) => Promise<boolean>;
 };
